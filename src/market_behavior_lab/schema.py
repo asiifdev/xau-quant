@@ -1,4 +1,4 @@
-"""Raw MT5 tick schema (`mt5_tick_v1`), batch manifest (`mbl_batch_manifest_v1`), and quality flags."""
+"""Raw MT5 tick schema (`mt5_tick_v1`), batch manifest, and quality flags."""
 
 from __future__ import annotations
 

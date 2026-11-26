@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field, field_validator
 
 class ProjectConfig(BaseModel):
     name: str = "market-behavior-lab"
+    vendor: str = "PT Asiifdev Digital Agency (ASIIFDEV)"
+    homepage: str = "https://asiifdev.com"
     environment: str = "local"
 
 
@@ -21,7 +23,9 @@ class PathsConfig(BaseModel):
     metadata_dir: Path = Path("./data/metadata")
     reports_dir: Path = Path("./reports")
 
-    @field_validator("mt5_export_dir", "raw_dir", "lake_dir", "metadata_dir", "reports_dir", mode="before")
+    @field_validator(
+        "mt5_export_dir", "raw_dir", "lake_dir", "metadata_dir", "reports_dir", mode="before"
+    )
     @classmethod
     def _expand_path(cls, v: str | Path) -> Path:
         return Path(v).expanduser()
@@ -49,7 +53,9 @@ class TimeConfig(BaseModel):
 class StorageConfig(BaseModel):
     parquet_compression: Literal["zstd", "snappy", "lz4", "uncompressed"] = "zstd"
     preserve_raw_files: bool = True
-    partition_by: list[str] = Field(default_factory=lambda: ["broker_server", "symbol", "event_date"])
+    partition_by: list[str] = Field(
+        default_factory=lambda: ["broker_server", "symbol", "event_date"]
+    )
 
 
 class MBLConfig(BaseModel):

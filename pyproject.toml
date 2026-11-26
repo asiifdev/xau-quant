@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "market-behavior-lab"
 version = "0.1.0"
 description = "Quantitative market behavior discovery and MT5 tick ingestion engine (macOS ARM64)"
+authors = [{ name = "PT Asiifdev Digital Agency (ASIIFDEV)" }]
 requires-python = ">=3.11"
 dependencies = [
   "numpy>=2.0",
@@ -30,6 +31,9 @@ dev = ["pytest>=8.0", "ruff>=0.6"]
 [project.scripts]
 mbl = "market_behavior_lab.cli:app"
 
+[project.urls]
+Homepage = "https://asiifdev.com"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
@@ -43,3 +47,4 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+ignore = ["B008"]

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import shutil
 import sqlite3
 from datetime import UTC, datetime
@@ -116,7 +115,9 @@ def ingest_all_batches(cfg: MBLConfig, dry_run: bool = False) -> dict[str, Any]:
         actual_sha = sha256_file(csv_path)
         if actual_sha != manifest.sha256:
             summary["quarantined"] += 1
-            _quarantine(csv_path, quarantine_dir, f"sha256_mismatch: {actual_sha} != {manifest.sha256}")
+            _quarantine(
+                csv_path, quarantine_dir, f"sha256_mismatch: {actual_sha} != {manifest.sha256}"
+            )
             continue
 
         if _is_batch_committed(conn, manifest.batch_id, actual_sha):

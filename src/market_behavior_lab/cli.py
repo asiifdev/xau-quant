@@ -52,7 +52,9 @@ def doctor(
 @app.command()
 def ingest(
     config: Path | None = typer.Option(None, "--config", "-c", help="Path to YAML config."),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Validate batches without writing Parquet."),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Validate batches without writing Parquet."
+    ),
 ) -> None:
     """Discover, validate, archive, and ingest completed MT5 tick batches to Parquet."""
     cfg = load_config(config)

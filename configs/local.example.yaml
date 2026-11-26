@@ -1,5 +1,7 @@
 project:
   name: market-behavior-lab
+  vendor: "PT Asiifdev Digital Agency (ASIIFDEV)"
+  homepage: "https://asiifdev.com"
   environment: local
 
 paths:

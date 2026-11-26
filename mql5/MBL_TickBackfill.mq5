@@ -4,8 +4,10 @@
 //| Read-only market data export. NO order_send / trading functions. |
 //| UNVERIFIED until compiled and executed in user's MT5 terminal.   |
 //+------------------------------------------------------------------+
-#property copyright "market-behavior-lab"
+#property copyright "Copyright 2026, PT Asiifdev Digital Agency (ASIIFDEV)"
+#property link      "https://asiifdev.com"
 #property version   "0.10"
+#property description "ASIIFDEV Market Behavior Lab - Historical Tick Collector (Read-Only)"
 #property script_show_inputs
 
 input string   InpSymbol       = "XAUUSD";
