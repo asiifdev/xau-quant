@@ -65,6 +65,17 @@ pytest -q
 ruff check src tests
 ```
 
+### Live MT5 Bridge (`mbl sync` & Paper Signals)
+To sync M1 bars directly from your local MT5 HTTP MCP server without manual `ExportBars`:
+1. In `configs/local.yaml` (gitignored), set `mt5_mcp.url` (default `http://127.0.0.1:22346/mcp`) and `mt5_mcp.token`, **or** copy `.env.example` to `.env` and set `MT5_MCP_TOKEN`.
+2. Run:
+   ```bash
+   mbl sync
+   mbl signal --strategy adaptive_hybrid
+   mbl monitor
+   ```
+   Or combine sync + signal in one command: `mbl signal --strategy adaptive_hybrid --sync-mt5`.
+
 ### MT5 Tick Ingestion Pipeline (`MBL_TickBackfill` → `mbl ingest`)
 1. Copy `configs/local.example.yaml` to `configs/local.yaml` and set `mt5_export_dir` + `server_utc_offset_minutes` (e.g. `120` for `UTC+2`).
 2. Compile `mql5/MBL_TickBackfill.mq5` (and/or `mql5/MBL_TickIncremental.mq5`) in MetaEditor. Both scripts are **read-only** (`CopyTicksRange` only, no trading functions) and emit atomic CSV + `.manifest.json` with `CRYPT_HASH_SHA256`.
@@ -120,6 +131,9 @@ All experiments below were evaluated out-of-sample with zero lookahead bias and 
 - [reports/lab_cross_sectional.md](reports/lab_cross_sectional.md) — 11-asset cross-sectional factor & Top-2 vol-targeted rotation (`D1/H4`)
 - [reports/lab_ml_fusion.md](reports/lab_ml_fusion.md) — Non-linear ML (`HistGB/LogReg/Ridge`) with macro + cross-asset features
 - [reports/lab_multi_atr_convexity.md](reports/lab_multi_atr_convexity.md) — Multi-ATR (`2.0 ATR` SL) regime & tail-shock convexity (`H1/H4`)
+- [reports/lab_adaptive_dispersion.md](reports/lab_adaptive_dispersion.md) — Eigenmode dispersion, `FXCapped_LO_Top2` & `1.0x`-capped hybrid
+- [docs/ADAPTIVE_HYBRID_REPRODUCIBILITY.md](docs/ADAPTIVE_HYBRID_REPRODUCIBILITY.md) — Clean reproduction, `L=5..40` bootstrap & per-year/regime audit
+- [docs/ADAPTIVE_HYBRID_ADVERSARIAL_REVIEW.md](docs/ADAPTIVE_HYBRID_ADVERSARIAL_REVIEW.md) — Independent adversarial review & remediation verdict
 
 ---
 

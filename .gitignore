@@ -4,3 +4,4 @@ data/
 __pycache__/
 *.pyc
 configs/local.yaml
+.env

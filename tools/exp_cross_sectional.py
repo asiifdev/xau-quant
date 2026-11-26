@@ -62,6 +62,7 @@ SYMBOLS = [
 class AssetSpec:
     symbol: str
     point: float
+    contract_size: float
     swap_long: float
     swap_short: float
 
@@ -81,11 +82,12 @@ class UniverseData:
 
 
 def load_spec(sym: str) -> AssetSpec:
-    """Load point, swap_long, swap_short from *_spec.csv."""
+    """Load point, contract_size, swap_long, swap_short from *_spec.csv."""
     spec = pd.read_csv(DATA_DIR / f"{sym}_spec.csv").set_index("key")["value"]
     return AssetSpec(
         symbol=sym,
         point=float(spec["point"]),
+        contract_size=float(spec["contract_size"]),
         swap_long=float(spec["swap_long"]),
         swap_short=float(spec["swap_short"]),
     )
@@ -157,8 +159,13 @@ def load_universe(freq: str) -> UniverseData:
     for sym in SYMBOLS:
         sp = specs[sym]
         spread_frac[sym] = spread_df[sym] * sp.point / close_df[sym]
-        swap_long_frac[sym] = sp.swap_long * sp.point / close_df[sym]
-        swap_short_frac[sym] = sp.swap_short * sp.point / close_df[sym]
+        if sp.contract_size >= 50.0:
+            swap_long_frac[sym] = sp.swap_long * sp.point / close_df[sym]
+            swap_short_frac[sym] = sp.swap_short * sp.point / close_df[sym]
+        else:
+            # Index/Crypto CFDs (contract_size < 50): MT5 % p.a. swap mode -> (swap / 100) / 365
+            swap_long_frac[sym] = (sp.swap_long / 100.0) / 365.0
+            swap_short_frac[sym] = (sp.swap_short / 100.0) / 365.0
 
     # Exact calendar time elapsed between bar t and bar t+1 in days (for swap)
     dt_days = (

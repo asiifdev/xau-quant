@@ -83,8 +83,8 @@ class SpreadGate:
         self.lookback = int(lookback)
 
     def rolling_median(self, spreads: pd.DataFrame) -> pd.DataFrame:
-        """Compute strictly causal rolling median spread over `lookback` bars."""
-        return spreads.rolling(self.lookback, min_periods=1).median()
+        """Compute strictly causal rolling median spread over prior `lookback` bars."""
+        return spreads.shift(1).rolling(self.lookback, min_periods=1).median()
 
     def is_blocked_df(self, spreads: pd.DataFrame) -> pd.DataFrame:
         """Return boolean DataFrame where True indicates spread exceeds allowed multiple."""

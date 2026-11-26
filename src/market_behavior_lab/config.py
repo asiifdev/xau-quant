@@ -70,12 +70,21 @@ class StorageConfig(BaseModel):
     )
 
 
+class MT5McpConfig(BaseModel):
+    url: str = "http://127.0.0.1:22346/mcp"
+    token: str | None = None
+    symbol_aliases: dict[str, str] = Field(
+        default_factory=lambda: {"BTCUSD": "#BTCUSD", "ETHUSD": "#ETHUSD"}
+    )
+
+
 class MBLConfig(BaseModel):
     project: ProjectConfig = Field(default_factory=ProjectConfig)
     paths: PathsConfig
     collection: CollectionConfig = Field(default_factory=CollectionConfig)
     time: TimeConfig = Field(default_factory=TimeConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
+    mt5_mcp: MT5McpConfig = Field(default_factory=MT5McpConfig)
 
 
 def discover_mt5_common_dir() -> Path | None:

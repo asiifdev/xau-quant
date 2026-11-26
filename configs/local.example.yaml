@@ -37,3 +37,7 @@ storage:
     - broker_server
     - symbol
     - source_date
+
+mt5_mcp:
+  url: "http://127.0.0.1:22346/mcp"
+  token: null  # Set your MT5 MCP Bearer token here (in configs/local.yaml) or via MT5_MCP_TOKEN env var
