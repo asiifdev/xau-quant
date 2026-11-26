@@ -134,6 +134,11 @@ All experiments below were evaluated out-of-sample with zero lookahead bias and 
 - [reports/lab_adaptive_dispersion.md](reports/lab_adaptive_dispersion.md) — Eigenmode dispersion, `FXCapped_LO_Top2` & `1.0x`-capped hybrid
 - [docs/ADAPTIVE_HYBRID_REPRODUCIBILITY.md](docs/ADAPTIVE_HYBRID_REPRODUCIBILITY.md) — Clean reproduction, `L=5..40` bootstrap & per-year/regime audit
 - [docs/ADAPTIVE_HYBRID_ADVERSARIAL_REVIEW.md](docs/ADAPTIVE_HYBRID_ADVERSARIAL_REVIEW.md) — Independent adversarial review & remediation verdict
+- [docs/ADAPTIVE_HYBRID_V2_AUDIT.md](docs/ADAPTIVE_HYBRID_V2_AUDIT.md) & [reports/lab_adaptive_hybrid_v2.md](reports/lab_adaptive_hybrid_v2.md) — 2-sleeve `Adaptive_Hybrid_V2_D1_H1` revalidation (`1x/3x` costs & `L=5..40` bootstrap)
+- [docs/PAPER_MONITORING_AUDIT.md](docs/PAPER_MONITORING_AUDIT.md) & [docs/PROVENANCE_AND_DATA_SYNC_AUDIT.md](docs/PROVENANCE_AND_DATA_SYNC_AUDIT.md) — Paper monitoring, slippage, provenance & MT5 sync audits
+- [docs/CONSOLIDATED_AUDIT_SUMMARY.md](docs/CONSOLIDATED_AUDIT_SUMMARY.md) — Consolidated Phase 1 audit findings (`AUD-001`..`AUD-010`)
+- [reports/lab_xau_kalman.md](reports/lab_xau_kalman.md) & [reports/lab_xau_kalman_adaptive.md](reports/lab_xau_kalman_adaptive.md) — Causal Kalman & Adaptive-R EWMA state-space experiments on `XAUUSD`
+- [reports/lab_xau_tickclock_wide.md](reports/lab_xau_tickclock_wide.md) & [reports/lab_xau_spectral_kalman.md](reports/lab_xau_spectral_kalman.md) — `6.91M` tick-clock wide-ATR & spectral power ratio experiments on `XAUUSD`
 
 ---
 

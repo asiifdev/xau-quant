@@ -68,6 +68,8 @@ def test_zero_lookahead_perturbation(tmp_path: Path) -> None:
         as_of_athens=pd.Timestamp("2025-07-02 22:00:00"),
         calendar_path=tmp_path / "missing_calendar.csv",
     )
+    sig_orig["provenance"].pop("signal_generated_at_utc", None)
+    sig_from_pert["provenance"].pop("signal_generated_at_utc", None)
     assert sig_orig == sig_from_pert
 
 
@@ -186,7 +188,44 @@ def test_paper_ledger_writer_no_live_orders(tmp_path: Path) -> None:
     assert ledger_path.exists()
     lines = ledger_path.read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) == 1
+    assert "provenance" in sig
     assert json.loads(lines[0]) == sig
+
+
+def test_spread_gate_ieee754_boundary() -> None:
+    """AUD-005: 1.8 <= 1.2 * 1.5 must be allowed despite IEEE-754 1.7999999999999998."""
+    sg = SpreadGate(max_spread_mult=1.2, lookback=20)
+    assert sg.is_allowed(1.8, 1.5) is True
+    assert sg.is_allowed(1.8001, 1.5) is False
+
+    idx = pd.date_range("2025-01-01", periods=5, freq="1D")
+    df = pd.DataFrame({"XAUUSD": [1.5, 1.5, 1.5, 1.5, 1.8]}, index=idx)
+    blocked = sg.is_blocked_df(df)
+    assert bool(blocked["XAUUSD"].iloc[-1]) is False
+
+
+def test_collect_provenance_fields(tmp_path: Path) -> None:
+    """AUD-003: collect_provenance returns git, config_hash, dataset_fingerprint, engine_version."""
+    from market_behavior_lab.signals import collect_provenance
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "XAUUSD_M1.csv").write_text("time,open,high,low,close,tick_volume,spread\n")
+    (data_dir / "XAUUSD_spec.csv").write_text("key,value\npoint,0.01\n")
+    cfg_path = tmp_path / "test_cfg.yaml"
+    cfg_path.write_text("project:\n  name: test\n")
+
+    prov = collect_provenance(data_dir=data_dir, config_path=cfg_path)
+    assert isinstance(prov["git_sha"], str) and prov["git_sha"]
+    assert isinstance(prov["git_dirty"], bool)
+    if prov["git_dirty"]:
+        assert prov["git_diff_hash"] is None or len(prov["git_diff_hash"]) == 64
+    else:
+        assert prov["git_diff_hash"] is None
+    assert isinstance(prov["config_hash"], str) and len(prov["config_hash"]) == 64
+    assert isinstance(prov["dataset_fingerprint"], str) and len(prov["dataset_fingerprint"]) == 64
+    assert prov["engine_version"] == "0.1.0"
+    assert isinstance(prov["signal_generated_at_utc"], str) and prov["signal_generated_at_utc"]
 
 
 def _write_fixture_m1_universe(data_dir: Path, n_days: int = 35) -> None:

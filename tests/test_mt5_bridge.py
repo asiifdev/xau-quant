@@ -178,3 +178,42 @@ def test_sync_falls_back_to_hash_prefix_for_crypto(tmp_path: Path) -> None:
     assert summary["symbols"]["BTCUSD"]["ok"] is True
     assert summary["symbols"]["BTCUSD"]["added_rows"] == 1
     assert (tmp_path / "BTCUSD_M1.csv").exists()
+
+
+def test_sync_m1_csvs_excludes_unclosed_forming_bar(tmp_path: Path) -> None:
+    """AUD-007: Exclude bars with time >= current_minute_floor so forming M1 bars are skipped."""
+
+    class _MidMinuteClient(_FakeMT5Client):
+        def get_time_information(self) -> dict[str, Any]:
+            return {"trade_server_last_known_time": "2026-11-27T00:05:25"}
+
+    t_closed = _iso_to_broker_epoch("2026-11-27T00:04:00")
+    fake = _MidMinuteClient(
+        {
+            "XAUUSD": [
+                {
+                    "time": "2026-11-27T00:04:00",
+                    "open": 3565.0,
+                    "high": 3565.5,
+                    "low": 3564.9,
+                    "close": 3565.4,
+                    "tick_volume": 30,
+                    "spread": 34,
+                },
+                {
+                    "time": "2026-11-27T00:05:00",
+                    "open": 3565.4,
+                    "high": 3566.0,
+                    "low": 3565.3,
+                    "close": 3565.9,
+                    "tick_volume": 12,
+                    "spread": 34,
+                },
+            ]
+        }
+    )
+    summary = sync_m1_csvs(symbols=["XAUUSD"], data_dir=tmp_path, client=fake)
+    assert summary["symbols"]["XAUUSD"]["ok"] is True
+    assert summary["symbols"]["XAUUSD"]["added_rows"] == 1
+    out_df = pd.read_csv(tmp_path / "XAUUSD_M1.csv")
+    assert list(out_df["time"]) == [t_closed]

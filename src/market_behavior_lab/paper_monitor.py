@@ -112,7 +112,8 @@ def build_monitoring_report(
     latest_bar_ts_by_symbol: dict[str, pd.Timestamp] | None = None,
     strategy: str | None = None,
     max_bar_age_hours: float = 72.0,
-    slippage_bps: float = 1.0,
+    slippage_spread_frac: float = 0.15,
+    slippage_bps: float | None = None,
     reference_utc: pd.Timestamp | None = None,
 ) -> dict[str, Any]:
     """Compute structured Track 3 paper monitoring report from JSONL ledger and market quotes."""
@@ -161,6 +162,7 @@ def build_monitoring_report(
             "expected_vs_observed": {
                 "expected_selected_symbols": [],
                 "observed_selected_symbols": [],
+                "schema_consistent": True,
                 "signal_match": True,
                 "sleeve_weights": {},
             },
@@ -182,30 +184,45 @@ def build_monitoring_report(
             "rejections_and_data_quality": {
                 "total_rejected_signals": 0,
                 "rejection_reason_counts": {},
+                "rejected_breakdown": {
+                    "by_symbol": {},
+                    "by_reason": {},
+                    "by_date": {},
+                    "by_sleeve": {},
+                },
                 "recent_rejections": [],
                 "news_blocked_count": 0,
                 "spread_blocked_count": 0,
                 "stale_data_count": len(stale_market),
                 "stale_symbols": sorted(stale_market),
+                "current_stale_symbols": sorted(stale_market),
+                "historical_stale_events": [],
                 "missing_data_count": len(missing_market),
                 "missing_symbols": sorted(missing_market),
             },
         }
 
-    # Compute daily & cumulative PnL, drawdown, and attribution across ledger records
+    # Deduplicate ledger records by keeping the latest record per bar_date (AUD-004)
+    dedup_by_date: dict[str, dict[str, Any]] = {}
+    for idx, rec in enumerate(records):
+        bd = str(rec.get("bar_date") or f"__no_date_{idx}")
+        dedup_by_date[bd] = rec
+    eval_records = list(dedup_by_date.values())
+
+    # Compute daily & cumulative PnL, drawdown, and attribution across deduplicated records
     daily_pnl: list[dict[str, Any]] = []
     asset_pnl: dict[str, float] = {}
     sleeve_pnl: dict[str, float] = {}
     equity = 1.0
     peak_equity = 1.0
     max_dd = 0.0
-    slip_frac = slippage_bps / 10000.0
+    prev_weights: dict[str, float] = {}
 
-    for i in range(len(records)):
-        rec = records[i]
+    for i in range(len(eval_records)):
+        rec = eval_records[i]
         w_cur = _extract_weights(rec)
         cur_date = rec.get("bar_date")
-        next_rec = records[i + 1] if i + 1 < len(records) else None
+        next_rec = eval_records[i + 1] if i + 1 < len(eval_records) else None
         next_date = next_rec.get("bar_date") if next_rec is not None else None
 
         # Only compute return if there is a next record or newer market bar
@@ -231,9 +248,33 @@ def build_monitoring_report(
             gross_ret += contrib
             asset_pnl[sym] = asset_pnl.get(sym, 0.0) + contrib
 
+        for sym in sorted(set(w_cur.keys()) | set(prev_weights.keys())):
+            dw = abs(w_cur.get(sym, 0.0) - prev_weights.get(sym, 0.0))
+            if dw <= 1e-12:
+                continue
+            p0 = _price_for_date(prices, cur_date, sym, fallback=rec_prices.get(sym))
+            if p0 is None or p0 <= 0.0:
+                continue
             spr_px = rec_spreads.get(sym)
+            if (
+                spr_px is None
+                and spreads is not None
+                and sym in spreads.columns
+                and not spreads.empty
+            ):
+                spr_px = float(spreads[sym].iloc[-1])
             spr_cost = (float(spr_px) / p0) * 0.5 if spr_px is not None else 0.0
-            cost_ret += abs(w) * (spr_cost + slip_frac)
+            if slippage_bps is not None:
+                slip_cost = float(slippage_bps) / 10000.0
+            else:
+                slip_cost = (
+                    ((float(spr_px) / p0) * float(slippage_spread_frac))
+                    if spr_px is not None
+                    else 0.0
+                )
+            cost_ret += dw * (spr_cost + slip_cost)
+
+        prev_weights = dict(w_cur)
 
         net_ret = gross_ret - cost_ret
         equity *= 1.0 + net_ret
@@ -241,8 +282,11 @@ def build_monitoring_report(
         dd = (equity / peak_equity) - 1.0
         max_dd = min(max_dd, dd)
 
-        # Attribute period return proportionally to sleeve weights if present
-        sw = rec.get("sleeve_weights") or {str(rec.get("strategy", "default")): 1.0}
+        # Attribute period return strictly using actual_deployed_sleeve_exposure (AUD-004)
+        if "actual_deployed_sleeve_exposure" in rec:
+            sw = rec["actual_deployed_sleeve_exposure"] or {}
+        else:
+            sw = rec.get("sleeve_weights") or {str(rec.get("strategy", "default")): 1.0}
         sw_sum = sum(abs(float(v)) for v in sw.values())
         if sw_sum > 1e-12:
             for sl_name, sl_w in sw.items():
@@ -266,7 +310,7 @@ def build_monitoring_report(
             }
         )
 
-    latest = records[-1]
+    latest = eval_records[-1]
     latest_weights = _extract_weights(latest)
     latest_gross = float(sum(abs(v) for v in latest_weights.values()))
     latest_net = float(sum(latest_weights.values()))
@@ -290,12 +334,22 @@ def build_monitoring_report(
         spr = rec_spreads.get(sym)
         if spr is None and spreads is not None and sym in spreads.columns and not spreads.empty:
             spr = float(spreads[sym].iloc[-1])
-        half_spr = (float(spr) * 0.5) if spr is not None else 0.0
-        slip_px = (float(mkt_px) * slip_frac) if mkt_px is not None else 0.0
-        direction = 1.0 if w > 0 else -1.0
-        sim_exec_px = (
-            (float(mkt_px) + direction * (half_spr + slip_px)) if mkt_px is not None else None
-        )
+        spr_val = float(spr) if spr is not None else 0.0
+        if slippage_bps is not None:
+            slip_px = (
+                float(mkt_px) * (float(slippage_bps) / 10000.0) if mkt_px is not None else 0.0
+            )
+        else:
+            slip_px = spr_val * float(slippage_spread_frac)
+        if mkt_px is not None:
+            if w > 0:
+                # Long entry at Ask = Bid + spread (+ slippage)
+                sim_exec_px = float(mkt_px) + spr_val + slip_px
+            else:
+                # Short entry at Bid (- slippage)
+                sim_exec_px = float(mkt_px) - slip_px
+        else:
+            sim_exec_px = None
         exec_summary.append(
             {
                 "symbol": sym,
@@ -309,6 +363,10 @@ def build_monitoring_report(
 
     # Rejection & data quality aggregation
     reason_counts: Counter[str] = Counter()
+    by_symbol: Counter[str] = Counter()
+    by_reason: Counter[str] = Counter()
+    by_date: Counter[str] = Counter()
+    by_sleeve: Counter[str] = Counter()
     all_rejections: list[dict[str, Any]] = []
     news_blocked_count = 0
     spread_blocked_count = 0
@@ -316,6 +374,7 @@ def build_monitoring_report(
     ledger_missing: set[str] = set()
 
     for rec in records:
+        rec_date = str(rec.get("bar_date") or "unknown")
         if rec.get("news_blocked"):
             news_blocked_count += 1
         spread_blocked_count += len(rec.get("spread_blocked_symbols") or [])
@@ -325,10 +384,18 @@ def build_monitoring_report(
             ledger_missing.add(str(sym))
         for rej in rec.get("rejected_signals") or []:
             reason = str(rej.get("reason", "unknown"))
+            sym_name = str(rej.get("symbol", "unknown"))
+            sleeve_name = str(rej.get("sleeve", "unknown"))
+            rej_date = str(rej.get("date") or rec_date)
             reason_counts[reason] += 1
+            by_symbol[sym_name] += 1
+            by_reason[reason] += 1
+            by_date[rej_date] += 1
+            by_sleeve[sleeve_name] += 1
             all_rejections.append(rej)
 
-    combined_stale = sorted(ledger_stale | set(stale_market))
+    current_stale_symbols = sorted(stale_market)
+    historical_stale_events = sorted(ledger_stale)
     combined_missing = sorted(ledger_missing | set(missing_market))
 
     tot_asset_pnl = sum(abs(v) for v in asset_pnl.values())
@@ -336,12 +403,16 @@ def build_monitoring_report(
         max(abs(v) for v in asset_pnl.values()) / tot_asset_pnl if tot_asset_pnl > 1e-12 else 0.0
     )
     latest_sw = latest.get("sleeve_weights") or {str(latest.get("strategy", "default")): 1.0}
+    latest_deployed = latest.get("actual_deployed_sleeve_exposure") or latest_sw
     sleeves_out = {
         sl: {
             "latest_weight": round(float(latest_sw.get(sl, 0.0)), 8),
+            "latest_deployed_exposure": round(float(latest_deployed.get(sl, 0.0)), 8),
             "attributed_pnl": round(float(sleeve_pnl.get(sl, 0.0)), 8),
         }
-        for sl in sorted(set(latest_sw.keys()) | set(sleeve_pnl.keys()))
+        for sl in sorted(
+            set(latest_sw.keys()) | set(latest_deployed.keys()) | set(sleeve_pnl.keys())
+        )
     }
 
     latest_dd = daily_pnl[-1]["drawdown"] if daily_pnl else 0.0
@@ -352,6 +423,7 @@ def build_monitoring_report(
         "live_order_submitted": False,
         "ledger_path": str(ledger_path),
         "n_records": len(records),
+        "n_unique_dates": len(eval_records),
         "strategy": str(latest.get("strategy", "unknown")),
         "latest_bar_date": latest.get("bar_date"),
         "latest_as_of_utc": latest.get("as_of_utc"),
@@ -361,6 +433,7 @@ def build_monitoring_report(
         "expected_vs_observed": {
             "expected_selected_symbols": expected_selected,
             "observed_selected_symbols": observed_selected,
+            "schema_consistent": expected_selected == observed_selected,
             "signal_match": expected_selected == observed_selected,
             "sleeve_weights": latest_sw,
         },
@@ -382,11 +455,19 @@ def build_monitoring_report(
         "rejections_and_data_quality": {
             "total_rejected_signals": len(all_rejections),
             "rejection_reason_counts": dict(reason_counts),
+            "rejected_breakdown": {
+                "by_symbol": dict(by_symbol),
+                "by_reason": dict(by_reason),
+                "by_date": dict(by_date),
+                "by_sleeve": dict(by_sleeve),
+            },
             "recent_rejections": all_rejections[-10:],
             "news_blocked_count": news_blocked_count,
             "spread_blocked_count": spread_blocked_count,
-            "stale_data_count": len(combined_stale),
-            "stale_symbols": combined_stale,
+            "stale_data_count": len(current_stale_symbols),
+            "stale_symbols": current_stale_symbols,
+            "current_stale_symbols": current_stale_symbols,
+            "historical_stale_events": historical_stale_events,
             "missing_data_count": len(combined_missing),
             "missing_symbols": combined_missing,
         },

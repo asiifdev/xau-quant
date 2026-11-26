@@ -24,6 +24,14 @@ app = typer.Typer(help="market-behavior-lab CLI: MT5 tick ingestion & behavioral
 console = Console()
 
 
+def _get_symbol_aliases() -> dict[str, str] | None:
+    """Return configured MT5 MCP symbol aliases, or None if no config file is present."""
+    try:
+        return load_config().mt5_mcp.symbol_aliases
+    except FileNotFoundError:
+        return None
+
+
 @app.command()
 def doctor(
     config: Path | None = typer.Option(None, "--config", "-c", help="Path to YAML config."),
@@ -75,7 +83,7 @@ def signal(
         "d1_top2",
         "--strategy",
         "-s",
-        help="Signal strategy: 'adaptive_hybrid' or 'd1_top2'.",
+        help="Signal strategy: 'adaptive_hybrid_v2' (alias 'adaptive_hybrid') or 'd1_top2'.",
     ),
     data_dir: Path = typer.Option(
         Path("data"), "--data-dir", help="Directory containing *_M1.csv and *_spec.csv."
@@ -117,9 +125,13 @@ def signal(
 ) -> None:
     """Run causal paper signal & risk engine (never submits live orders)."""
     if sync_mt5:
-        sync_m1_csvs(data_dir=data_dir)
+        sync_m1_csvs(data_dir=data_dir, symbol_aliases=_get_symbol_aliases())
     strategy_norm = strategy.strip().lower()
-    if strategy_norm == "adaptive_hybrid":
+    if strategy_norm in {"adaptive_hybrid_v2", "adaptive_hybrid"}:
+        if strategy_norm == "adaptive_hybrid" and not as_json:
+            console.print(
+                "[yellow]Note: 'adaptive_hybrid' is an alias for 'adaptive_hybrid_v2'.[/yellow]"
+            )
         ah_cfg = AdaptiveHybridConfig(
             max_symbol_weight=max_symbol_weight,
             enable_h1_s3=not disable_h1_s3,
@@ -148,7 +160,8 @@ def signal(
         )
     else:
         raise typer.BadParameter(
-            f"Unknown strategy '{strategy}'. Expected 'adaptive_hybrid' or 'd1_top2'."
+            f"Unknown strategy '{strategy}'. "
+            "Expected 'adaptive_hybrid_v2' (or alias 'adaptive_hybrid') or 'd1_top2'."
         )
 
     if as_json:
@@ -161,14 +174,26 @@ def signal(
     meta_table.add_row("Strategy", str(record["strategy"]))
     if "git_sha" in record:
         meta_table.add_row("Git SHA", str(record["git_sha"]))
+    if "git_dirty" in record:
+        meta_table.add_row("Git Dirty", str(record["git_dirty"]))
     meta_table.add_row("Execution Mode", f"{record['execution_mode']} (live=False)")
     meta_table.add_row("Bar Date", str(record["bar_date"]))
     meta_table.add_row("As Of (Athens)", str(record["as_of_athens"]))
     meta_table.add_row("As Of (UTC)", str(record["as_of_utc"]))
     meta_table.add_row("Gross Leverage", f"{record['gross_leverage']:.4f}")
-    if "sleeve_weights" in record:
+    if "intended_sleeve_weights" in record:
+        int_str = ", ".join(f"{k}={v:.4f}" for k, v in record["intended_sleeve_weights"].items())
+        meta_table.add_row("Intended Sleeves", int_str)
+    elif "sleeve_weights" in record:
         sw_str = ", ".join(f"{k}={v:.4f}" for k, v in record["sleeve_weights"].items())
         meta_table.add_row("Sleeve Weights", sw_str)
+    if "actual_deployed_sleeve_exposure" in record:
+        dep_str = ", ".join(
+            f"{k}={v:.4f}" for k, v in record["actual_deployed_sleeve_exposure"].items()
+        )
+        meta_table.add_row("Deployed Sleeves", dep_str)
+    if "idle_capital" in record:
+        meta_table.add_row("Idle Capital", f"{record['idle_capital']:.4f}")
     meta_table.add_row("News Blocked", str(record["news_blocked"]))
     meta_table.add_row(
         "Spread Blocked",
@@ -228,13 +253,21 @@ def monitor(
         Path("data"), "--data-dir", help="Directory containing *_M1.csv and *_spec.csv."
     ),
     strategy: str | None = typer.Option(
-        None, "--strategy", "-s", help="Optional strategy filter (e.g. adaptive_hybrid)."
+        None,
+        "--strategy",
+        "-s",
+        help="Optional strategy filter (e.g. adaptive_hybrid_v2).",
     ),
     max_bar_age_hours: float = typer.Option(
         72.0, "--max-bar-age-hours", help="Max bar age in hours before stale flag."
     ),
-    slippage_bps: float = typer.Option(
-        1.0, "--slippage-bps", help="Simulated slippage in basis points."
+    slippage_spread_frac: float = typer.Option(
+        0.15,
+        "--slippage-spread-frac",
+        help="Simulated slippage as fraction of spread (default 0.15).",
+    ),
+    slippage_bps: float | None = typer.Option(
+        None, "--slippage-bps", help="Optional fixed slippage override in basis points."
     ),
     as_json: bool = typer.Option(False, "--json", help="Output monitoring report as JSON."),
     sync_mt5: bool = typer.Option(
@@ -243,12 +276,13 @@ def monitor(
 ) -> None:
     """Track 3 forward paper validation & monitoring report from JSONL ledger + quotes."""
     if sync_mt5:
-        sync_m1_csvs(data_dir=data_dir)
+        sync_m1_csvs(data_dir=data_dir, symbol_aliases=_get_symbol_aliases())
     report = build_monitoring_report(
         ledger_path=ledger,
         data_dir=data_dir,
         strategy=strategy,
         max_bar_age_hours=max_bar_age_hours,
+        slippage_spread_frac=slippage_spread_frac,
         slippage_bps=slippage_bps,
     )
     if as_json:
@@ -266,7 +300,7 @@ def monitor(
     summary.add_row("Records", str(report["n_records"]))
     summary.add_row("Latest Bar Date", str(report["latest_bar_date"]))
     summary.add_row("Latest Market Date", str(report["latest_market_date"]))
-    summary.add_row("Signal Match (Exp vs Obs)", str(evo["signal_match"]))
+    summary.add_row("Schema Consistent (Exp vs Obs)", str(evo["schema_consistent"]))
     summary.add_row("Cumulative PnL", f"{pnl['cumulative_pnl']:.4%}")
     summary.add_row("Latest Daily PnL", f"{pnl['latest_daily_pnl']:.4%}")
     summary.add_row(
@@ -285,15 +319,30 @@ def monitor(
     if sleeves:
         sl_table = Table(title="Sleeve Attribution")
         sl_table.add_column("Sleeve", style="cyan")
-        sl_table.add_column("Latest Weight", justify="right")
+        sl_table.add_column("Intended Weight", justify="right")
+        sl_table.add_column("Deployed Exposure", justify="right")
         sl_table.add_column("Attributed PnL", justify="right")
         for sl_name, vals in sleeves.items():
             sl_table.add_row(
                 sl_name,
                 f"{vals['latest_weight']:.4f}",
+                f"{vals.get('latest_deployed_exposure', vals['latest_weight']):.4f}",
                 f"{vals['attributed_pnl']:.4%}",
             )
         console.print(sl_table)
+
+    breakdown = dq.get("rejected_breakdown") or {}
+    if dq["total_rejected_signals"] > 0 and breakdown:
+        rb_table = Table(title="Rejected Signals Breakdown")
+        rb_table.add_column("Dimension", style="cyan")
+        rb_table.add_column("Counts", style="white")
+        for dim in ("by_reason", "by_symbol", "by_sleeve", "by_date"):
+            counts = breakdown.get(dim) or {}
+            rb_table.add_row(
+                dim,
+                ", ".join(f"{k}={v}" for k, v in counts.items()) or "None",
+            )
+        console.print(rb_table)
 
     exec_rows = report["execution_summary"]
     if exec_rows:
@@ -335,7 +384,12 @@ def sync(
 ) -> None:
     """Sync latest M1 bars directly from live MT5 HTTP MCP into data/*_M1.csv."""
     sym_list = [s.strip() for s in symbols.split(",") if s.strip()]
-    summary = sync_m1_csvs(symbols=sym_list, data_dir=data_dir, lookback_days=lookback_days)
+    summary = sync_m1_csvs(
+        symbols=sym_list,
+        data_dir=data_dir,
+        lookback_days=lookback_days,
+        symbol_aliases=_get_symbol_aliases(),
+    )
     if as_json:
         typer.echo(json.dumps(summary, indent=2))
         return

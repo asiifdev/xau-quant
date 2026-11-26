@@ -29,6 +29,7 @@ from market_behavior_lab.signals import (
     _load_spec_point,
     _series_to_clean_dict,
     athens_to_utc,
+    collect_provenance,
     load_d1_universe_from_m1,
     write_paper_ledger,
 )
@@ -61,6 +62,8 @@ class AdaptiveHybridConfig:
     max_spread_mult: float = 1.2
     spread_lookback: int = 20
     max_bar_age_hours: float = 72.0
+    strategy_name: str = "adaptive_hybrid_v2"
+    strategy_display: str = "Adaptive_Hybrid_V2_D1_H1"
 
 
 def get_git_sha(repo_root: Path | None = None) -> str:
@@ -421,17 +424,23 @@ class AdaptiveHybridSignalEngine:
         else:
             sleeve_weights = {SLEEVE_D1: min(cfg.max_leverage, 1.0), SLEEVE_H1_S3: 0.0}
 
-        # 5. Combine sleeve target weights
-        target_w = (w_d1_latest * sleeve_weights[SLEEVE_D1]).reindex(prices.columns).fillna(0.0)
-        if h1_sig != 0 and "USA100" in target_w.index:
-            target_w.loc["USA100"] = float(target_w.loc["USA100"]) + sleeve_weights[
-                SLEEVE_H1_S3
-            ] * float(h1_sig)
+        # 5. Combine sleeve target weights (tracking D1 vs H1 separately for AUD-002 attribution)
+        intended_sleeve_weights = {
+            k: round(float(v), 8) for k, v in sleeve_weights.items()
+        }
+        w_d1_raw = (w_d1_latest * sleeve_weights[SLEEVE_D1]).reindex(prices.columns).fillna(0.0)
+        w_h1_raw = pd.Series(0.0, index=prices.columns, dtype=float)
+        if h1_sig != 0 and "USA100" in w_h1_raw.index:
+            w_h1_raw.loc["USA100"] = sleeve_weights[SLEEVE_H1_S3] * float(h1_sig)
+
+        w_d1_post = w_d1_raw.copy()
+        w_h1_post = w_h1_raw.copy()
 
         # Reject stale / missing symbols
         for sym in set(stale_symbols) | set(missing_symbols):
-            if sym in target_w.index:
-                target_w.loc[sym] = 0.0
+            if sym in w_d1_post.index:
+                w_d1_post.loc[sym] = 0.0
+                w_h1_post.loc[sym] = 0.0
 
         # 6. NewsBlackoutGate (Europe/Athens -> UTC)
         resolved_cal = calendar_path if calendar_path is not None else (data_dir / "calendar.csv")
@@ -446,7 +455,8 @@ class AdaptiveHybridSignalEngine:
             news_blocked = bool(news_gate.is_blocked(pd.DatetimeIndex([as_of_utc]))[0])
 
         if news_blocked:
-            for sym, val in target_w.items():
+            pre_news_w = w_d1_post + w_h1_post
+            for sym, val in pre_news_w.items():
                 if abs(float(val)) > 1e-12:
                     rejected_signals.append(
                         {
@@ -456,7 +466,8 @@ class AdaptiveHybridSignalEngine:
                             "detail": f"USD importance=3 within +/-{cfg.news_window_minutes}m",
                         }
                     )
-            target_w[:] = 0.0
+            w_d1_post[:] = 0.0
+            w_h1_post[:] = 0.0
 
         # 7. SpreadGate (strictly causal shift(1) baseline)
         spread_blocked_symbols: list[str] = []
@@ -469,20 +480,32 @@ class AdaptiveHybridSignalEngine:
             for sym, is_blk in blk_map.items():
                 if is_blk:
                     spread_blocked_symbols.append(sym)
-                    if abs(float(target_w.get(sym, 0.0))) > 1e-12:
-                        rejected_signals.append(
-                            {
-                                "symbol": sym,
-                                "sleeve": "ALL",
-                                "reason": "spread_gate",
-                                "detail": (
-                                    f"spread={current_spreads.get(sym)} > "
-                                    f"{cfg.max_spread_mult}x med={rolling_median_spreads.get(sym)}"
-                                ),
-                            }
-                        )
-                    if sym in target_w.index:
-                        target_w.loc[sym] = 0.0
+                    has_d1 = abs(float(w_d1_raw.get(sym, 0.0))) > 1e-12
+                    has_h1 = abs(float(w_h1_raw.get(sym, 0.0))) > 1e-12
+                    if has_d1 and has_h1:
+                        sleeve_tag = "ALL"
+                    elif has_d1:
+                        sleeve_tag = SLEEVE_D1
+                    elif has_h1:
+                        sleeve_tag = SLEEVE_H1_S3
+                    else:
+                        sleeve_tag = "ALL"
+                    rejected_signals.append(
+                        {
+                            "symbol": sym,
+                            "sleeve": sleeve_tag,
+                            "reason": "spread_gate",
+                            "detail": (
+                                f"spread={current_spreads.get(sym)} > "
+                                f"{cfg.max_spread_mult}x med={rolling_median_spreads.get(sym)}"
+                            ),
+                        }
+                    )
+                    if sym in w_d1_post.index:
+                        w_d1_post.loc[sym] = 0.0
+                        w_h1_post.loc[sym] = 0.0
+
+        target_w = w_d1_post + w_h1_post
 
         # 8. Cross-sleeve single-symbol cap (e.g. combined USA100 <= 0.60)
         capped_symbols: list[str] = []
@@ -498,13 +521,91 @@ class AdaptiveHybridSignalEngine:
             target_w = target_w * (cfg.max_leverage / gross_lev)
             gross_lev = float(target_w.abs().sum())
 
+        # Compute per-sleeve actual deployed exposure, blocked weights, idle capital, gate reasons
+        deployed_d1 = 0.0
+        deployed_h1 = 0.0
+        for sym in target_w.index:
+            pre_abs = abs(float(w_d1_post.loc[sym])) + abs(float(w_h1_post.loc[sym]))
+            post_abs = abs(float(target_w.loc[sym]))
+            scale = (post_abs / pre_abs) if pre_abs > 1e-12 else 0.0
+            deployed_d1 += abs(float(w_d1_post.loc[sym])) * scale
+            deployed_h1 += abs(float(w_h1_post.loc[sym])) * scale
+
+        actual_deployed_sleeve_exposure = {
+            SLEEVE_D1: round(deployed_d1, 8),
+            SLEEVE_H1_S3: round(deployed_h1, 8),
+        }
+        blocked_sleeve_weights = {
+            sl: round(
+                max(0.0, intended_sleeve_weights[sl] - actual_deployed_sleeve_exposure[sl]), 8
+            )
+            for sl in (SLEEVE_D1, SLEEVE_H1_S3)
+        }
+        idle_capital = round(max(0.0, 1.0 - gross_lev), 8)
+
+        d1_nonzero_syms = {str(s) for s, v in w_d1_raw.items() if abs(float(v)) > 1e-12}
+        if deployed_d1 > 1e-12:
+            d1_reason = "none"
+        elif news_blocked and d1_nonzero_syms:
+            d1_reason = "news_blackout"
+        elif not d1_nonzero_syms:
+            d1_reason = "signal_flat"
+        elif d1_nonzero_syms & set(spread_blocked_symbols):
+            d1_reason = "spread_gate"
+        elif d1_nonzero_syms & set(stale_symbols):
+            d1_reason = "stale_data"
+        elif d1_nonzero_syms & set(missing_symbols):
+            d1_reason = "missing_data"
+        else:
+            d1_reason = "signal_flat"
+
+        if not cfg.enable_h1_s3:
+            h1_reason = "disabled"
+        elif deployed_h1 > 1e-12:
+            h1_reason = "none"
+        elif "USA100" in stale_symbols:
+            h1_reason = "stale_data"
+        elif "USA100" in missing_symbols or "USA100_H1" in missing_symbols:
+            h1_reason = "missing_data"
+        elif not h1_available or h1_sig == 0:
+            h1_reason = "signal_flat"
+        elif news_blocked:
+            h1_reason = "news_blackout"
+        elif "USA100" in spread_blocked_symbols:
+            h1_reason = "spread_gate"
+        else:
+            h1_reason = "signal_flat"
+
+        risk_gate_reason = {
+            SLEEVE_D1: d1_reason,
+            SLEEVE_H1_S3: h1_reason,
+        }
+        gate_blocked_reasons = {
+            "news_blackout",
+            "spread_gate",
+            "stale_data",
+            "missing_data",
+            "disabled",
+        }
+        eligible_sleeve_weights = {
+            sl: (
+                0.0
+                if risk_gate_reason[sl] in gate_blocked_reasons
+                else intended_sleeve_weights[sl]
+            )
+            for sl in (SLEEVE_D1, SLEEVE_H1_S3)
+        }
+
         net_exposure = float(target_w.sum())
         selected_symbols = [str(sym) for sym, w in target_w.items() if abs(float(w)) > 1e-12]
         clean_weights = {str(k): round(float(v), 8) for k, v in target_w.items()}
+        prov = collect_provenance(data_dir=data_dir, repo_root=repo_root)
 
         record: dict[str, Any] = {
-            "git_sha": get_git_sha(repo_root),
-            "strategy": "adaptive_hybrid",
+            **prov,
+            "provenance": prov,
+            "strategy": cfg.strategy_name,
+            "strategy_display": cfg.strategy_display,
             "execution_mode": "paper_only",
             "live_order_submitted": False,
             "excluded_sleeves": list(EXCLUDED_SLEEVES),
@@ -513,7 +614,13 @@ class AdaptiveHybridSignalEngine:
             "bar_date": pd.Timestamp(prices.index[-1]).strftime("%Y-%m-%d"),
             "n_bars": int(len(prices)),
             "universe": [str(c) for c in prices.columns],
-            "sleeve_weights": {k: round(float(v), 8) for k, v in sleeve_weights.items()},
+            "sleeve_weights": intended_sleeve_weights,
+            "intended_sleeve_weights": intended_sleeve_weights,
+            "eligible_sleeve_weights": eligible_sleeve_weights,
+            "actual_deployed_sleeve_exposure": actual_deployed_sleeve_exposure,
+            "blocked_sleeve_weights": blocked_sleeve_weights,
+            "idle_capital": idle_capital,
+            "risk_gate_reason": risk_gate_reason,
             "target_weights": clean_weights,
             "weights": clean_weights,
             "selected_symbols": selected_symbols,

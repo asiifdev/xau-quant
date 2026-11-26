@@ -6,7 +6,9 @@ All calculations at bar `t` depend strictly on observations up to and including 
 
 from __future__ import annotations
 
+import hashlib
 import json
+import subprocess
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -86,12 +88,20 @@ class SpreadGate:
         """Compute strictly causal rolling median spread over prior `lookback` bars."""
         return spreads.shift(1).rolling(self.lookback, min_periods=1).median()
 
+    def is_allowed(self, current_spread: float, med: float | None) -> bool:
+        """Return True if current_spread <= max_spread_mult * med + 1e-9 (IEEE-754 safe)."""
+        if med is None or not np.isfinite(med) or float(med) <= 0.0:
+            return True
+        if not np.isfinite(current_spread):
+            return True
+        return float(current_spread) <= float(self.max_spread_mult) * float(med) + 1e-9
+
     def is_blocked_df(self, spreads: pd.DataFrame) -> pd.DataFrame:
         """Return boolean DataFrame where True indicates spread exceeds allowed multiple."""
         if spreads.empty:
             return pd.DataFrame(False, index=spreads.index, columns=spreads.columns, dtype=bool)
         med = self.rolling_median(spreads)
-        blocked = (med > 0.0) & (spreads > (self.max_spread_mult * med))
+        blocked = (med > 0.0) & (spreads > (self.max_spread_mult * med + 1e-9))
         return blocked.fillna(False)
 
     def evaluate_latest(
@@ -212,6 +222,96 @@ def _series_to_clean_dict(series: pd.Series) -> dict[str, float | None]:
     return {
         str(k): (round(float(v), 8) if np.isfinite(v) else None)
         for k, v in series.items()
+    }
+
+
+def collect_provenance(
+    data_dir: Path,
+    config_path: Path | None = None,
+    repo_root: Path | None = None,
+) -> dict[str, Any]:
+    """Collect git, config, dataset, and engine provenance metadata for auditability."""
+    cwd = str(repo_root) if repo_root is not None else None
+
+    git_sha = "unknown"
+    try:
+        sha_res = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        if sha_res.stdout.strip():
+            git_sha = sha_res.stdout.strip()
+    except Exception:
+        pass
+
+    git_dirty = False
+    git_diff_hash: str | None = None
+    try:
+        status_res = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        git_dirty = bool(status_res.stdout.strip())
+        if git_dirty:
+            diff_res = subprocess.run(
+                ["git", "diff"],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=5,
+            )
+            if diff_res.stdout:
+                git_diff_hash = hashlib.sha256(diff_res.stdout.encode("utf-8")).hexdigest()
+    except Exception:
+        pass
+
+    base_dir = repo_root if repo_root is not None else Path(".")
+    resolved_cfg: Path | None = None
+    if config_path is not None and config_path.exists():
+        resolved_cfg = config_path
+    elif (base_dir / "configs/local.yaml").exists():
+        resolved_cfg = base_dir / "configs/local.yaml"
+    elif (base_dir / "configs/local.example.yaml").exists():
+        resolved_cfg = base_dir / "configs/local.example.yaml"
+
+    config_hash: str | None = None
+    if resolved_cfg is not None:
+        config_hash = hashlib.sha256(resolved_cfg.read_bytes()).hexdigest()
+
+    fp_hasher = hashlib.sha256()
+    if data_dir.exists():
+        files = sorted(
+            [*data_dir.glob("*_M1.csv"), *data_dir.glob("*_spec.csv")],
+            key=lambda p: p.name,
+        )
+        for p in files:
+            st = p.stat()
+            header = ""
+            try:
+                with p.open("r", encoding="utf-8", errors="replace") as fh:
+                    header = fh.readline().strip()
+            except OSError:
+                header = ""
+            fp_hasher.update(f"{p.name}:{st.st_size}:{st.st_mtime_ns}:{header}\n".encode())
+    dataset_fingerprint = fp_hasher.hexdigest()
+
+    return {
+        "git_sha": git_sha,
+        "git_dirty": git_dirty,
+        "git_diff_hash": git_diff_hash,
+        "config_hash": config_hash,
+        "dataset_fingerprint": dataset_fingerprint,
+        "engine_version": "0.1.0",
+        "signal_generated_at_utc": pd.Timestamp.now("UTC").isoformat(),
     }
 
 
@@ -338,6 +438,7 @@ def generate_paper_signals(
         "momentum_20d": _series_to_clean_dict(mom_df.iloc[-1]),
         "current_spreads": current_spreads,
         "rolling_median_spreads": rolling_median_spreads,
+        "provenance": collect_provenance(data_dir=data_dir),
         "config": asdict(config),
     }
 

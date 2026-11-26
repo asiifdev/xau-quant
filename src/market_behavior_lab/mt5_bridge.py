@@ -242,6 +242,8 @@ def sync_m1_csvs(
         srv_dt = datetime.now(UTC).replace(tzinfo=None)
     else:
         srv_dt = datetime.fromisoformat(srv_str.replace("Z", ""))
+    srv_dt_str = srv_dt.strftime("%Y-%m-%dT%H:%M:%S")
+    current_minute_floor = (int(_iso_to_broker_epoch(srv_dt_str)) // 60) * 60
     to_iso = (srv_dt + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S")
 
     results: dict[str, Any] = {}
@@ -276,18 +278,30 @@ def sync_m1_csvs(
                 }
                 continue
 
-            new_rows = [
-                {
-                    "time": _iso_to_broker_epoch(bar["time"]),
-                    "open": float(bar["open"]),
-                    "high": float(bar["high"]),
-                    "low": float(bar["low"]),
-                    "close": float(bar["close"]),
-                    "tick_volume": int(bar.get("tick_volume", 0)),
-                    "spread": int(bar.get("spread", 0)),
+            new_rows = []
+            for bar in history:
+                bar_epoch = _iso_to_broker_epoch(bar["time"])
+                if bar_epoch >= current_minute_floor:
+                    continue
+                new_rows.append(
+                    {
+                        "time": bar_epoch,
+                        "open": float(bar["open"]),
+                        "high": float(bar["high"]),
+                        "low": float(bar["low"]),
+                        "close": float(bar["close"]),
+                        "tick_volume": int(bar.get("tick_volume", 0)),
+                        "spread": int(bar.get("spread", 0)),
+                    }
+                )
+            if not new_rows:
+                results[sym] = {
+                    "ok": True,
+                    "broker_symbol": broker_sym,
+                    "added_rows": 0,
+                    "last_time": from_iso,
                 }
-                for bar in history
-            ]
+                continue
             new_df = pd.DataFrame(new_rows)
             if existing_df is not None and not existing_df.empty:
                 merged = pd.concat([existing_df, new_df], ignore_index=True)
