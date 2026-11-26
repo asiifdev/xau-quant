@@ -1,0 +1,67 @@
+{
+  "name": "xau_trend_v1",
+  "type": "rule-based time-series momentum (bukan model ML)",
+  "symbol": "XAUUSD",
+  "timeframe": "D1",
+  "signal": "mean(sign(close/close[L]-1)) untuk L in (20,60,120); dihitung dari bar D1 terakhir yang selesai",
+  "sizing": "frac = clip(sig * target_vol / EWMA_vol(span20, annualized), -3, 3); lot = |frac|*equity / (harga/tick_size*tick_value)",
+  "params": {
+    "target_vol": 0.1,
+    "max_leverage": 3.0,
+    "band": 0.25,
+    "stop_atr_d1": 4.0,
+    "max_daily_loss": 0.03,
+    "max_dd_kill": 0.15
+  },
+  "validation": {
+    "data": "HFM demo 2021-11 s/d 2026-11, setelah spread + swap",
+    "xauusd_trend": {
+      "cagr": 0.07,
+      "sharpe": 0.82,
+      "max_dd": -0.098
+    },
+    "xauusd_buy_hold": {
+      "cagr": 0.144,
+      "sharpe": 0.81,
+      "max_dd": -0.347
+    },
+    "caveat": "GAGAL validasi jangka panjang: di 2017-2021 trend XAU tidak menghasilkan (Sharpe -0.03). Hasil 2022-2026 adalah artefak bull market. Profil agresif: maxDD -63% di sejarah penuh (kill-switch 40% akan terpicu).",
+    "long_history_2017_2026": {
+      "xauusd_trend": {
+        "cagr": 0.033,
+        "sharpe": 0.41,
+        "max_dd": -0.225
+      },
+      "xauusd_buy_hold": {
+        "cagr": 0.114,
+        "sharpe": 0.73,
+        "max_dd": -0.347
+      },
+      "xau_trend_2017_2021": {
+        "cagr": -0.006,
+        "sharpe": -0.03,
+        "max_dd": -0.19
+      },
+      "portfolio_3_assets": {
+        "cagr": -0.003,
+        "sharpe": -0.02
+      },
+      "profiles_full_history": {
+        "conservative": {
+          "cagr": 0.033,
+          "max_dd": -0.225
+        },
+        "balanced": {
+          "cagr": 0.058,
+          "max_dd": -0.415
+        },
+        "aggressive": {
+          "cagr": 0.082,
+          "max_dd": -0.634
+        }
+      }
+    }
+  },
+  "status": "TIDAK LOLOS VALIDASI. Hanya untuk uji teknis pipeline/eksekusi di akun DEMO, bukan sistem yang terbukti menguntungkan.",
+  "deploy": "MT5 > Navigator > Expert Advisors > xau-quant > XauTrend_EA, pasang di chart XAUUSD D1, aktifkan Algo Trading"
+}
