@@ -15,6 +15,7 @@ from market_behavior_lab.adaptive_signals import (
     AdaptiveHybridConfig,
     AdaptiveHybridSignalEngine,
 )
+from market_behavior_lab.config import discover_mt5_common_dir
 from market_behavior_lab.mt5_bridge import DEFAULT_SYMBOL_ALIASES, MT5McpClient
 
 MBL_COMMENT_PREFIX = "MBL_V2"
@@ -182,35 +183,40 @@ def run_demo_rebalance(
             }
 
             if execute:
-                if target_lots == 0.0 and sym in mbl_positions:
-                    # Close owned MBL_V2 positions for this symbol
-                    close_results = []
-                    for pos in mbl_positions[sym]:
+                try:
+                    if target_lots == 0.0 and sym in mbl_positions:
+                        # Close owned MBL_V2 positions for this symbol
+                        close_results = []
+                        for pos in mbl_positions[sym]:
+                            res = cli.call_tool(
+                                "trade_close_single_position",
+                                {"position_id": str(pos["position_id"])},
+                            )
+                            close_results.append(res)
+                        action_entry["action"] = "close_mbl_positions"
+                        action_entry["executed"] = True
+                        action_entry["result"] = close_results
+                    elif delta_lots > 0:
                         res = cli.call_tool(
-                            "trade_close_single_position",
-                            {"position_id": str(pos["position_id"])},
+                            "trade_send_market_order",
+                            {
+                                "symbol": broker_sym,
+                                "type": "buy",
+                                "volume": abs(delta_lots),
+                                "comment": f"{cfg.comment_prefix}_{signal_rec['bar_date']}",
+                            },
                         )
-                        close_results.append(res)
-                    action_entry["action"] = "close_mbl_positions"
-                    action_entry["executed"] = True
-                    action_entry["result"] = close_results
-                elif delta_lots > 0:
-                    res = cli.call_tool(
-                        "trade_send_market_order",
-                        {
-                            "symbol": broker_sym,
-                            "type": "buy",
-                            "volume": abs(delta_lots),
-                            "comment": f"{cfg.comment_prefix}_{signal_rec['bar_date']}",
-                        },
-                    )
-                    action_entry["action"] = "buy"
-                    action_entry["executed"] = True
-                    action_entry["result"] = res
-                elif delta_lots < 0 and current_lots > 0:
-                    # Hedging account: partial close/reduce handled explicitly rather than sell
-                    action_entry["action"] = "reduce_or_rebalance_skipped"
-                    action_entry["reason"] = "hedging_account_close_required"
+                        action_entry["action"] = "buy"
+                        action_entry["executed"] = True
+                        action_entry["result"] = res
+                    elif delta_lots < 0 and current_lots > 0:
+                        # Hedging account: partial close/reduce handled explicitly rather than sell
+                        action_entry["action"] = "reduce_or_rebalance_skipped"
+                        action_entry["reason"] = "hedging_account_close_required"
+                except RuntimeError as exc:
+                    action_entry["action"] = "order_rejected"
+                    action_entry["executed"] = False
+                    action_entry["error"] = str(exc)
             else:
                 action_entry["action"] = (
                     "dry_run_close"
@@ -240,3 +246,75 @@ def run_demo_rebalance(
         with ledger_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(out) + "\n")
     return out
+
+
+def emit_mt5_targets_file(
+    data_dir: Path = Path("data"),
+    calendar_path: Path | None = None,
+    targets_path: Path | None = None,
+    exec_cfg: DemoExecConfig | None = None,
+    ah_cfg: AdaptiveHybridConfig | None = None,
+    symbol_aliases: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Compute `adaptive_hybrid_v2` target lots and write atomic CSV for MBL_DemoExecutor.mq5."""
+    cfg = exec_cfg or DemoExecConfig()
+    engine = AdaptiveHybridSignalEngine(ah_cfg or AdaptiveHybridConfig())
+    signal_rec = engine.generate(
+        data_dir=data_dir,
+        calendar_path=calendar_path,
+        write_ledger=False,
+    )
+    aliases = symbol_aliases if symbol_aliases is not None else dict(DEFAULT_SYMBOL_ALIASES)
+
+    if targets_path is None:
+        common = discover_mt5_common_dir()
+        if common is None:
+            raise FileNotFoundError("Could not discover MT5 FILE_COMMON directory.")
+        targets_path = common / "market_behavior_lab" / "mbl_v2_targets.csv"
+
+    prices = {
+        sym: float(px)
+        for sym, px in signal_rec.get("latest_prices", {}).items()
+        if px is not None
+    }
+    rows: list[dict[str, Any]] = []
+    if not signal_rec["news_blocked"]:
+        for sym, weight in sorted(signal_rec["target_weights"].items()):
+            px = prices.get(sym, 0.0)
+            specs = _load_symbol_lot_specs(data_dir, sym)
+            usd_per_lot = _approx_usd_notional_per_lot(
+                sym, px, specs["contract_size"], prices
+            )
+            raw_lots = (float(weight) * cfg.capital_usd) / usd_per_lot if usd_per_lot > 0 else 0.0
+            tgt_lots = _round_lot(
+                raw_lots,
+                specs["volume_step"],
+                specs["volume_min"],
+                specs["volume_max"],
+                cfg.max_lot_per_symbol,
+            )
+            broker_sym = aliases.get(sym, sym)
+            tf = "H1" if sym == "USA100" and weight > 0 else "D1"
+            rows.append(
+                {
+                    "bar_date": signal_rec["bar_date"],
+                    "symbol": sym,
+                    "broker_symbol": broker_sym,
+                    "target_lots": round(float(tgt_lots), 4),
+                    "tf": tf,
+                    "comment": f"{cfg.comment_prefix}_{signal_rec['bar_date']}",
+                }
+            )
+
+    targets_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = targets_path.with_suffix(".csv.tmp")
+    pd.DataFrame(rows).to_csv(tmp_path, index=False)
+    tmp_path.replace(targets_path)
+
+    return {
+        "targets_path": str(targets_path),
+        "bar_date": signal_rec["bar_date"],
+        "strategy": signal_rec["strategy"],
+        "news_blocked": signal_rec["news_blocked"],
+        "active_targets": [r for r in rows if r["target_lots"] > 0],
+    }

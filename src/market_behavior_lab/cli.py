@@ -14,7 +14,11 @@ from market_behavior_lab.adaptive_signals import (
     AdaptiveHybridSignalEngine,
 )
 from market_behavior_lab.config import load_config
-from market_behavior_lab.demo_executor import DemoExecConfig, run_demo_rebalance
+from market_behavior_lab.demo_executor import (
+    DemoExecConfig,
+    emit_mt5_targets_file,
+    run_demo_rebalance,
+)
 from market_behavior_lab.doctor import collect_diagnostics
 from market_behavior_lab.ingestion import ingest_all_batches
 from market_behavior_lab.mt5_bridge import sync_m1_csvs
@@ -433,12 +437,32 @@ def demo_exec(
     sync_mt5: bool = typer.Option(
         False, "--sync-mt5", help="Sync latest M1 bars from live MT5 MCP first."
     ),
+    emit_mt5_file: bool = typer.Option(
+        False,
+        "--emit-mt5-file",
+        help="Write target lots CSV to FILE_COMMON/market_behavior_lab/mbl_v2_targets.csv.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Output execution summary as JSON."),
 ) -> None:
     """DEMO-ONLY rebalance executor for adaptive_hybrid_v2 (aborts on non-demo accounts)."""
     aliases = _get_symbol_aliases()
     if sync_mt5:
         sync_m1_csvs(data_dir=data_dir, symbol_aliases=aliases)
+    if emit_mt5_file:
+        emitted = emit_mt5_targets_file(
+            data_dir=data_dir,
+            calendar_path=calendar,
+            exec_cfg=DemoExecConfig(capital_usd=capital_usd),
+            symbol_aliases=aliases,
+        )
+        if as_json:
+            typer.echo(json.dumps(emitted, indent=2))
+            return
+        console.print(
+            f"[green]Emitted MT5 EA targets[/green] -> {emitted['targets_path']} "
+            f"(active={len(emitted['active_targets'])})"
+        )
+        return
     res = run_demo_rebalance(
         data_dir=data_dir,
         calendar_path=calendar,

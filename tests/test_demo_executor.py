@@ -112,3 +112,101 @@ def test_cli_demo_exec_help() -> None:
     res = runner.invoke(app, ["demo-exec", "--help"])
     assert res.exit_code == 0
     assert "DEMO-ONLY" in res.stdout
+
+
+def test_demo_rebalance_continues_when_one_symbol_rejected(
+    monkeypatch: Any,
+    tmp_path: Path,
+) -> None:
+    pd.DataFrame(
+        [
+            {"key": "contract_size", "value": "100000.0"},
+            {"key": "volume_min", "value": "0.01"},
+            {"key": "volume_step", "value": "0.01"},
+            {"key": "volume_max", "value": "50.0"},
+        ]
+    ).to_csv(tmp_path / "USDJPY_spec.csv", index=False)
+    pd.DataFrame(
+        [
+            {"key": "contract_size", "value": "1.0"},
+            {"key": "volume_min", "value": "0.01"},
+            {"key": "volume_step", "value": "0.01"},
+            {"key": "volume_max", "value": "50.0"},
+        ]
+    ).to_csv(tmp_path / "GER40_spec.csv", index=False)
+
+    fake_signal = {
+        "strategy": "adaptive_hybrid_v2",
+        "git_sha": "abc1234",
+        "git_dirty": False,
+        "bar_date": "2026-11-26",
+        "news_blocked": False,
+        "gross_leverage": 0.21,
+        "idle_capital": 0.79,
+        "target_weights": {"GER40": 0.04, "USDJPY": 0.17},
+        "latest_prices": {"GER40": 25000.0, "USDJPY": 159.0},
+    }
+    monkeypatch.setattr(
+        "market_behavior_lab.demo_executor.AdaptiveHybridSignalEngine.generate",
+        lambda *a, **kw: fake_signal,
+    )
+
+    class _PartialRejectClient(_FakeDemoClient):
+        def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            if name == "trade_send_market_order" and arguments.get("symbol") == "GER40":
+                raise RuntimeError("trading is not permitted")
+            return super().call_tool(name, arguments)
+
+    cli = _PartialRejectClient(acct_type="demo")
+    out = run_demo_rebalance(
+        data_dir=tmp_path,
+        ledger_path=tmp_path / "demo.jsonl",
+        exec_cfg=DemoExecConfig(capital_usd=10_000.0),
+        client=cli,
+        execute=True,
+    )
+    by_sym = {a["symbol"]: a for a in out["actions"]}
+    assert by_sym["GER40"]["action"] == "order_rejected"
+    assert by_sym["GER40"]["executed"] is False
+    assert by_sym["USDJPY"]["action"] == "buy"
+    assert by_sym["USDJPY"]["executed"] is True
+
+
+def test_emit_mt5_targets_file_writes_atomic_csv(
+    monkeypatch: Any,
+    tmp_path: Path,
+) -> None:
+    from market_behavior_lab.demo_executor import emit_mt5_targets_file
+
+    pd.DataFrame(
+        [
+            {"key": "contract_size", "value": "100000.0"},
+            {"key": "volume_min", "value": "0.01"},
+            {"key": "volume_step", "value": "0.01"},
+            {"key": "volume_max", "value": "50.0"},
+        ]
+    ).to_csv(tmp_path / "USDJPY_spec.csv", index=False)
+
+    fake_signal = {
+        "strategy": "adaptive_hybrid_v2",
+        "bar_date": "2026-11-26",
+        "news_blocked": False,
+        "target_weights": {"USDJPY": 0.20},
+        "latest_prices": {"USDJPY": 159.0},
+    }
+    monkeypatch.setattr(
+        "market_behavior_lab.demo_executor.AdaptiveHybridSignalEngine.generate",
+        lambda *a, **kw: fake_signal,
+    )
+
+    out_csv = tmp_path / "mbl_v2_targets.csv"
+    res = emit_mt5_targets_file(
+        data_dir=tmp_path,
+        targets_path=out_csv,
+        exec_cfg=DemoExecConfig(capital_usd=10_000.0),
+    )
+    assert out_csv.exists()
+    assert len(res["active_targets"]) == 1
+    df = pd.read_csv(out_csv)
+    assert df.loc[0, "symbol"] == "USDJPY"
+    assert float(df.loc[0, "target_lots"]) == 0.02
