@@ -11,7 +11,7 @@ import polars as pl
 
 from market_behavior_lab.config import TimeConfig
 
-TICK_VALUE_COLUMNS = ["bid", "ask", "last", "volume", "flags"]
+TICK_VALUE_COLUMNS = ["bid", "ask", "last", "volume", "volume_real", "flags"]
 
 
 def reconcile_tick_overlaps(df: pl.DataFrame) -> pl.DataFrame:

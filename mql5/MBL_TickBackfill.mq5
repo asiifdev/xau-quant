@@ -48,6 +48,11 @@ void OnStart()
       Print("ERROR: InpEndTime must be > InpStartTime");
       return;
    }
+   if(InpChunkMinutes < 1)
+   {
+      Print("ERROR: InpChunkMinutes must be >= 1");
+      return;
+   }
    string sym = (InpSymbol == "" ? _Symbol : InpSymbol);
    string server = AccountInfoString(ACCOUNT_SERVER);
    if(server == "") server = "unknown_server";
@@ -83,9 +88,11 @@ void OnStart()
          break;
       }
 
-      FileWriteString(fh, "schema_version,batch_id,broker_server,symbol,time,time_msc,bid,ask,last,volume,volume_real,flags,collector_version\n");
+      bool write_ok = true;
+      if(FileWriteString(fh, "schema_version,batch_id,broker_server,symbol,time,time_msc,bid,ask,last,volume,volume_real,flags,collector_version\n") <= 0)
+         write_ok = false;
       long first_msc = 0, last_msc = 0;
-      for(int i = 0; i < copied; i++)
+      for(int i = 0; i < copied && write_ok; i++)
       {
          if(i == 0) first_msc = (long)ticks[i].time_msc;
          last_msc = (long)ticks[i].time_msc;
@@ -95,12 +102,17 @@ void OnStart()
                                    ticks[i].bid, ticks[i].ask, ticks[i].last,
                                    ticks[i].volume, ticks[i].volume_real,
                                    ticks[i].flags, InpCollectorVer);
-         FileWriteString(fh, row);
+         if(FileWriteString(fh, row) <= 0)
+            write_ok = false;
       }
       FileFlush(fh);
       FileClose(fh);
 
-      FileMove(csv_tmp, FILE_COMMON, csv_path, FILE_COMMON | FILE_REWRITE);
+      if(!write_ok || !FileMove(csv_tmp, FILE_COMMON, csv_path, FILE_COMMON | FILE_REWRITE))
+      {
+         PrintFormat("ERROR writing/moving CSV %s err=%d", csv_path, GetLastError());
+         break;
+      }
 
       MqlDateTime gmt;
       TimeToStruct(TimeGMT(), gmt);

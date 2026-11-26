@@ -280,3 +280,28 @@ def test_missing_data_and_market_gaps_in_portfolio() -> None:
 
     sim = simulate_portfolio(prices, weights)
     assert np.isfinite(sim["net_ret"].values).all()
+
+
+def test_reconcile_distinguishes_volume_real() -> None:
+    df = pl.DataFrame(
+        {
+            "broker_server": ["Srv", "Srv"],
+            "symbol": ["XAUUSD", "XAUUSD"],
+            "batch_id": ["b1", "b2"],
+            "batch_row_number": [1, 1],
+            "event_time_msc": [1764115200000, 1764115200000],
+            "bid": [2650.0, 2650.0],
+            "ask": [2650.2, 2650.2],
+            "last": [0.0, 0.0],
+            "volume": [1, 1],
+            "volume_real": [1.0, 2.5],
+            "flags": [6, 6],
+            "ingested_at_utc": [
+                datetime(2026, 11, 26, 0, 0, 1, tzinfo=UTC),
+                datetime(2026, 11, 26, 0, 0, 2, tzinfo=UTC),
+            ],
+        }
+    )
+    out = reconcile_tick_overlaps(df)
+    assert out.height == 2
+    assert sorted(out["volume_real"].to_list()) == [1.0, 2.5]

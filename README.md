@@ -5,9 +5,12 @@ Built to test market hypotheses **empirically**—with strict chronological spli
 
 ---
 
-## Core Principle
+## Core Principle & Charter
 
-> Do not look for patterns that look good on a historical chart. Look for numerical market behaviors that remain statistically valid out-of-sample **after** spread, slippage, and transaction costs.
+> **Explore beyond what is known. Discover what has not yet been understood. Prove what can actually work. Build what can create real-world value.**
+
+`xau-quant` is the **R&D engine** designed to discover, invent, validate, and transform new market intelligence into adaptive, economically viable automated trading systems.  
+See [docs/CHARTER.md](docs/CHARTER.md) for the full project constitution, Autonomous Discovery Loop, and Research vs Trading success criteria.
 
 ---
 
