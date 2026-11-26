@@ -6,7 +6,7 @@
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026, PT Asiifdev Digital Agency (ASIIFDEV)"
 #property link      "https://asiifdev.com"
-#property version   "0.10"
+#property version   "1.00"
 #property description "ASIIFDEV Market Behavior Lab - Historical Tick Collector (Read-Only)"
 #property script_show_inputs
 
@@ -16,6 +16,30 @@ input datetime InpEndTime      = D'2026.11.26 00:00:00';
 input int      InpChunkMinutes = 60;
 input string   InpOutSubdir    = "market_behavior_lab";
 input string   InpCollectorVer = "0.1.0";
+
+string ComputeFileSha256(const string rel_path)
+{
+   int rh = FileOpen(rel_path, FILE_READ | FILE_BIN | FILE_COMMON);
+   if(rh == INVALID_HANDLE) return "ERROR_READ";
+   uint sz = (uint)FileSize(rh);
+   uchar data[];
+   if(sz > 0)
+   {
+      ArrayResize(data, sz);
+      FileReadArray(rh, data, 0, sz);
+   }
+   FileClose(rh);
+
+   uchar key[];
+   uchar hash[];
+   int res = CryptEncode(CRYPT_HASH_SHA256, data, key, hash);
+   if(res <= 0) return "ERROR_HASH";
+
+   string hex = "";
+   for(int i = 0; i < ArraySize(hash); i++)
+      hex += StringFormat("%02x", hash[i]);
+   return hex;
+}
 
 void OnStart()
 {
@@ -78,7 +102,12 @@ void OnStart()
 
       FileMove(csv_tmp, FILE_COMMON, csv_path, FILE_COMMON | FILE_REWRITE);
 
-      // Note: SHA-256 can be computed on Python side or via MQL5 CryptEncode(CRYPT_HASH_SHA256)
+      MqlDateTime gmt;
+      TimeToStruct(TimeGMT(), gmt);
+      string created_iso = StringFormat("%04d-%02d-%02dT%02d:%02d:%02dZ",
+                                        gmt.year, gmt.mon, gmt.day, gmt.hour, gmt.min, gmt.sec);
+
+      string sha_hex  = ComputeFileSha256(csv_path);
       string man_tmp  = InpOutSubdir + "\\" + batch_id + ".manifest.json.tmp";
       string man_path = InpOutSubdir + "\\" + batch_id + ".manifest.json";
       int mh = FileOpen(man_tmp, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
@@ -98,7 +127,7 @@ void OnStart()
             "  \"last_tick_time_msc\": %s,\n"
             "  \"row_count\": %d,\n"
             "  \"file_name\": \"%s\",\n"
-            "  \"sha256\": \"PENDING_COMPUTE\",\n"
+            "  \"sha256\": \"%s\",\n"
             "  \"capture_mode\": \"historical_backfill\",\n"
             "  \"source_time_basis\": \"unknown\",\n"
             "  \"server_utc_offset_minutes\": null,\n"
@@ -109,7 +138,7 @@ void OnStart()
             server, sym, cur_msc, to_msc,
             (copied > 0 ? IntegerToString(first_msc) : "null"),
             (copied > 0 ? IntegerToString(last_msc) : "null"),
-            copied, csv_name, TimeToString(TimeGMT(), TIME_DATE | TIME_SECONDS)
+            copied, csv_name, sha_hex, created_iso
          );
          FileWriteString(mh, mjson);
          FileFlush(mh);

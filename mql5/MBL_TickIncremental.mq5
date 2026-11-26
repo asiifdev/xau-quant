@@ -6,7 +6,7 @@
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026, PT Asiifdev Digital Agency (ASIIFDEV)"
 #property link      "https://asiifdev.com"
-#property version   "0.10"
+#property version   "1.00"
 #property description "ASIIFDEV Market Behavior Lab - Incremental Tick Collector (Read-Only)"
 
 input string InpSymbol         = "XAUUSD";
