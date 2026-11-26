@@ -1,0 +1,22 @@
+Metadata-Version: 2.4
+Name: market-behavior-lab
+Version: 0.1.0
+Summary: Quantitative market behavior discovery and MT5 tick ingestion engine (macOS ARM64)
+Requires-Python: >=3.11
+Requires-Dist: numpy>=2.0
+Requires-Dist: polars>=1.0
+Requires-Dist: pyarrow>=18.0
+Requires-Dist: duckdb>=1.0
+Requires-Dist: pandas>=2.0
+Requires-Dist: scipy>=1.13
+Requires-Dist: statsmodels>=0.14
+Requires-Dist: scikit-learn>=1.5
+Requires-Dist: pydantic>=2.7
+Requires-Dist: typer>=0.12
+Requires-Dist: rich>=13.0
+Requires-Dist: pyyaml>=6.0
+Requires-Dist: arch>=7.0
+Requires-Dist: hmmlearn>=0.3
+Provides-Extra: dev
+Requires-Dist: pytest>=8.0; extra == "dev"
+Requires-Dist: ruff>=0.6; extra == "dev"

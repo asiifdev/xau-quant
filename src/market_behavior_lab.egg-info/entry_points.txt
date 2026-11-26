@@ -1,0 +1,2 @@
+[console_scripts]
+mbl = market_behavior_lab.cli:app
