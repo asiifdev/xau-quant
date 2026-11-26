@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
@@ -47,14 +48,25 @@ class CollectionConfig(BaseModel):
 class TimeConfig(BaseModel):
     source_time_basis: Literal["unknown", "broker_server_time", "utc"] = "unknown"
     server_utc_offset_minutes: int | None = None
+    broker_timezone: str | None = None
     normalize_to_utc: bool = False
+
+    @field_validator("broker_timezone")
+    @classmethod
+    def _validate_broker_timezone(cls, v: str | None) -> str | None:
+        if v is not None:
+            try:
+                ZoneInfo(v)
+            except ZoneInfoNotFoundError as exc:
+                raise ValueError(f"Unknown IANA timezone: {v}") from exc
+        return v
 
 
 class StorageConfig(BaseModel):
     parquet_compression: Literal["zstd", "snappy", "lz4", "uncompressed"] = "zstd"
     preserve_raw_files: bool = True
     partition_by: list[str] = Field(
-        default_factory=lambda: ["broker_server", "symbol", "event_date"]
+        default_factory=lambda: ["broker_server", "symbol", "source_date"]
     )
 
 

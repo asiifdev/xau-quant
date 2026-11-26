@@ -27,6 +27,7 @@ collection:
 time:
   source_time_basis: unknown  # set to broker_server_time or utc only after verification
   server_utc_offset_minutes: null
+  broker_timezone: null  # e.g. "Europe/Athens" for DST-aware EET/EEST resolution
   normalize_to_utc: false
 
 storage:
@@ -35,4 +36,4 @@ storage:
   partition_by:
     - broker_server
     - symbol
-    - event_date
+    - source_date

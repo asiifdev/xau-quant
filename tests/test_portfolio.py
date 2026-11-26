@@ -130,3 +130,72 @@ def test_stationary_block_bootstrap_determinism() -> None:
     assert b1["sharpe"]["p05"] <= b1["sharpe"]["p50"] <= b1["sharpe"]["p95"]
     m = compute_performance_metrics(rets)
     assert np.isfinite(m.sharpe) and np.isfinite(m.calmar)
+
+
+def test_bid_ask_long_and_short_execution_with_entry_exit_slippage() -> None:
+    """Verify long and short positions both pay entry & exit spread + slippage costs."""
+    idx = pd.date_range("2025-02-01", periods=6, freq="D", tz="UTC")
+    prices = pd.DataFrame(
+        {"XAUUSD": [2000.0, 2000.0, 2020.0, 2020.0, 2000.0, 2000.0]},
+        index=idx,
+    )
+    # Bar 0: signal +1 (held bar 1, 2); Bar 2: signal 0 (exit at bar 3);
+    # Bar 3: signal -1 (held bar 4); Bar 4: signal 0 (exit at bar 5)
+    target_w = pd.DataFrame({"XAUUSD": [1.0, 1.0, 0.0, -1.0, 0.0, 0.0]}, index=idx)
+    specs = {
+        "XAUUSD": AssetCostSpec(
+            spread_bps=10.0,  # 5 bps half-spread
+            slippage_frac=0.20,  # +20% of half-spread -> 6 bps one-way
+            swap_long_annual=0.0,
+            swap_short_annual=0.0,
+        )
+    }
+
+    sim = simulate_portfolio(prices, target_w, cost_specs=specs, cost_multiplier=1.0)
+    expected_one_way = 0.5 * (10.0 * 1e-4) * 1.20  # 0.0006
+
+    # Bar 1: enter long (turnover=1) -> pay entry spread + slippage
+    assert sim["tx_cost"].iloc[1] == pytest.approx(expected_one_way)
+    assert sim["gross_ret"].iloc[1] == pytest.approx(0.0)
+    assert sim["net_ret"].iloc[1] == pytest.approx(-expected_one_way)
+
+    # Bar 2: hold long over 2000 -> 2020 (+1% gross)
+    assert sim["tx_cost"].iloc[2] == pytest.approx(0.0)
+    assert sim["gross_ret"].iloc[2] == pytest.approx(0.01)
+    assert sim["net_ret"].iloc[2] == pytest.approx(0.01)
+
+    # Bar 3: exit long (turnover=1) -> pay exit spread + slippage
+    assert sim["tx_cost"].iloc[3] == pytest.approx(expected_one_way)
+    assert sim["gross_ret"].iloc[3] == pytest.approx(0.0)
+    assert sim["net_ret"].iloc[3] == pytest.approx(-expected_one_way)
+
+    # Bar 4: enter short (turnover=1) and capture drop 2020 -> 2000
+    expected_short_gross = -(2000.0 - 2020.0) / 2020.0
+    assert sim["tx_cost"].iloc[4] == pytest.approx(expected_one_way)
+    assert sim["gross_ret"].iloc[4] == pytest.approx(expected_short_gross)
+    assert sim["net_ret"].iloc[4] == pytest.approx(expected_short_gross - expected_one_way)
+
+    # Bar 5: exit short (turnover=1) -> pay exit spread + slippage
+    assert sim["tx_cost"].iloc[5] == pytest.approx(expected_one_way)
+    assert sim["gross_ret"].iloc[5] == pytest.approx(0.0)
+    assert sim["net_ret"].iloc[5] == pytest.approx(-expected_one_way)
+
+
+def test_leverage_and_margin_constraints() -> None:
+    """Verify gross leverage never exceeds configured max_leverage / margin cap."""
+    prices = _synthetic_prices(80, seed=21)
+    # Very high vol_target=2.0 would demand > 1.0x leverage without margin cap
+    cfg = CrossSectionalConfig(
+        top_k=3,
+        mom_lookback=10,
+        vol_lookback=10,
+        vol_target=2.0,
+        max_leverage=0.75,
+    )
+    weights = compute_cross_sectional_weights(prices, cfg)
+    gross = weights.abs().sum(axis=1)
+    assert (gross <= 0.75 + 1e-9).all()
+
+    sim = simulate_portfolio(prices, weights)
+    assert (sim["gross_leverage"] <= 0.75 + 1e-9).all()
+
