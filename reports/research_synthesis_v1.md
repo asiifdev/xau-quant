@@ -72,3 +72,39 @@ Karena **sinyal arah berbasis OHLC tunggal + spread CFD ritel telah teruji negat
 3. **Arah Riset Lanjutan yang Paling Masuk Akal:**
    - **Sub-hour / M1 Cross-Asset Transfer Entropy** (menguji apakah `BTCUSD` / `GC=F` memimpin `XAUUSD` / `USA100` / `GER40` di skala `1m–5m` bukan `1h`), **atau**
    - **Volatility-Convexity / Asymmetric Payoff Architecture** yang dibangun langsung di atas *Tick-Burst + GARCH + HMM + Spread Gate* (memprediksi *kapan* ekspansi terjadi dan mengelola *tail-payoff*, bukan menebak arah di pasar sepi).
+
+
+---
+
+## 5. Uji Lanjutan: Sub-Hour TE (`M1/M5`) & Tick-Burst Convexity (`Bid/Ask`)
+
+- **Sub-Hour Transfer Entropy (`M1/M5`, [exp_subhour_te.py](file:///Users/a/projects/xau-quant/tools/exp_subhour_te.py) / [exp_subhour_te.md](file:///Users/a/projects/xau-quant/reports/exp_subhour_te.md)):**
+  - `90 / 90` pasangan signifikan Bonferroni (`p = 0.000200`) di `IS` pada `M5` (`USA100 -> USA500` `7.02 mbits`) maupun `M1` (`USA500 -> USA100` `8.32 mbits`).
+  - Namun **0 / 12** pasangan teratas di `M5` dan **0 / 12** di `M1` menghasilkan `Net expR > 0` setelah spread + 15% slippage (`1-bar` dan `3-bar` hold) di `IS`, `VALID`, maupun `HOLDOUT` (mis. `USA500->USA100` HOLDOUT `-0.1097 R` M5 / `-0.2558 R` M1).
+- **Tick-Burst Convexity (`4.06M` ticks `bid/ask` riil, [exp_tick_burst_convexity.py](file:///Users/a/projects/xau-quant/tools/exp_tick_burst_convexity.py) / [exp_tick_burst_convexity.md](file:///Users/a/projects/xau-quant/reports/exp_tick_burst_convexity.md)):**
+  - Dengan `SL = 1.5x median spread` (`0.36` XAUUSD, `1.11` GER40), seluruh variasi (`A_Momentum`, `B_Fade`, `C_OCO_Straddle`) pada gate `p90` & `p95` menghasilkan *net expectancy* negatif di `IS/VALID/HOLDOUT` (terkena *whipsaw* di dalam *noise* `~0.5x spread` setelah biaya masuk).
+
+
+---
+
+## 6. Terobosan Out-of-the-Box (Lab A–D: Multi-Horizon, Cross-Sectional & ML Macro Fusion)
+
+Ketika riset keluar dari *micro-stops* dan *single-asset 1-bar* menuju **Multi-Asset Cross-Sectional Rotation**, **Multi-ATR Tail Convexity**, dan **Macro+Cross-Asset ML Fusion** (seluruhnya dengan split `IS < 2024-01`, `VALID 2024-01..2025-06`, `HOLDOUT >= 2025-07` + spread + 15% slippage + *overnight swap*):
+
+1. **PEMENANG UTAMA — `D1` & `H4` 11-Asset Cross-Sectional Rotation ([exp_cross_sectional.py](file:///Users/a/projects/xau-quant/tools/exp_cross_sectional.py) / [lab_cross_sectional.md](file:///Users/a/projects/xau-quant/reports/lab_cross_sectional.md)):**
+   - **`D1 LO_Top2_VolTgt10`** (Long-Only Top-2 *volatility-adjusted momentum* di antara 11 aset, target volatilitas 10%):
+     - **IS:** Net Sharpe **`+1.38`**, CAGR `+13.63%`, MaxDD `-5.70%`
+     - **VALID:** Net Sharpe **`+1.37`**, CAGR `+14.78%`, MaxDD `-7.89%`
+     - **HOLDOUT:** Net Sharpe **`+1.21`**, CAGR `+13.75%`, MaxDD `-9.22%`
+   - **`H4 LO_Top2_VolTgt10_PosMom`:** Net Sharpe **`+1.38` (IS) / `+0.93` (VALID) / `+1.56` (HOLDOUT)**, HOLDOUT CAGR `+15.75%`, MaxDD `-10.28%`.
+2. **Multi-ATR Tail Convexity (`SL = 2.0 ATR`, [exp_multi_atr_convexity.py](file:///Users/a/projects/xau-quant/tools/exp_multi_atr_convexity.py) / [lab_multi_atr_convexity.md](file:///Users/a/projects/xau-quant/reports/lab_multi_atr_convexity.md)):**
+   - **11 / 48** konfigurasi positif konsisten di **ketiga split (`IS > 0, VALID > 0, HOLDOUT > 0`)**:
+     - `S3_Donch48 USA100 H1` (kompresi `ATR14/ATR96 < 0.85` + breakout 48h): HOLDOUT `N=88, PF=1.72, ExpR=+0.278, MaxDD=3.9R, t=+1.75`
+     - `S1_Cont BTCUSD H1` (kelanjutan shock `|r| > 2.5 ATR`): IS `+0.209 R`, VALID `+0.275 R`, HOLDOUT `+0.142 R`
+     - `S2_Trail2.0 XAUUSD H4` (transisi rezim volatilitas): IS `+0.061 R`, VALID `+0.046 R`, HOLDOUT `+0.117 R (PF=1.50, MaxDD=2.2R)`
+3. **Non-Linear ML Macro + Cross-Asset Fusion ([exp_ml_fusion.py](file:///Users/a/projects/xau-quant/tools/exp_ml_fusion.py) / [lab_ml_fusion.md](file:///Users/a/projects/xau-quant/reports/lab_ml_fusion.md)):**
+   - `USA100 H4 LogReg_L2`: HOLDOUT `N=78, WR=56.4%, PF=1.84, Net ExpR=+0.303, MaxDD=4.42R, t=+2.37 (+23.62 R)`.
+   - `USA100 D1 HistGB`: HOLDOUT `N=14, WR=64.3%, PF=4.07, Net ExpR=+0.506, MaxDD=1.01R, t=+2.00`.
+   - `GER40 H4 Ridge`: HOLDOUT `N=83, PF=1.39, Net ExpR=+0.158, t=+1.24`.
+4. **Session & Calendar Physics ([exp_session_physics.py](file:///Users/a/projects/xau-quant/tools/exp_session_physics.py) / [lab_session_physics.md](file:///Users/a/projects/xau-quant/reports/lab_session_physics.md)):**
+   - `0 / 266` sel *Day-of-Week × Session* lolos Bonferroni — aturan kalender sesi tunggal bukan edge mandiri.

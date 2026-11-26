@@ -107,6 +107,12 @@ All experiments below were evaluated out-of-sample with zero lookahead bias and 
 - [reports/lab_manifold.md](reports/lab_manifold.md) — Multi-asset PCA & Symbolic Transfer Entropy
 - [reports/lab_tick_hawkes.md](reports/lab_tick_hawkes.md) — Event-time Tick-Clock, absorption & Hawkes intensity
 - [reports/lab_exogenous.md](reports/lab_exogenous.md) — Macro (`DXY/US10Y/VIX/GC=F`) & Binance Futures positioning
+- [reports/exp_subhour_te.md](reports/exp_subhour_te.md) — Sub-hour M1/M5 cross-asset Transfer Entropy
+- [reports/exp_tick_burst_convexity.md](reports/exp_tick_burst_convexity.md) — Tick-burst convexity & OCO straddle on real bid/ask ticks
+- [reports/lab_session_physics.md](reports/lab_session_physics.md) — Session-clock, overnight drift & Day-of-Week anomalies
+- [reports/lab_cross_sectional.md](reports/lab_cross_sectional.md) — 11-asset cross-sectional factor & Top-2 vol-targeted rotation (`D1/H4`)
+- [reports/lab_ml_fusion.md](reports/lab_ml_fusion.md) — Non-linear ML (`HistGB/LogReg/Ridge`) with macro + cross-asset features
+- [reports/lab_multi_atr_convexity.md](reports/lab_multi_atr_convexity.md) — Multi-ATR (`2.0 ATR` SL) regime & tail-shock convexity (`H1/H4`)
 
 ---
 

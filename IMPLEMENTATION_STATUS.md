@@ -12,7 +12,10 @@
 - `tools/exp_ohlc_deep_dive.py` + `reports/ohlc_deep_dive.md`: Completed `EXP-005` gap/cost audit (`0/8` executable O->C in HOLDOUT), `EXP-003` Causal HMM (`0/40` directional rules survive VALID+HOLDOUT; ~2x volatility separation), and `EXP-004` compression->expansion (`0/20` pass Bonferroni).
 - `tools/tick_microstructure.py` + `reports/tick_microstructure.md`: Completed `H5` tick microstructure discovery on 4.06M ticks (`Tick-Burst > IS_p90` predicts `1.87x` 1m and `1.92x` 5m OOS volatility at `p < 1e-27`; sub-minute tick-rule autocorrelation crushed by spread).
 - `reports/research_synthesis_v1.md`: Consolidated empirical findings and next-stage architecture.
+- `tools/audit_cross_sectional_deep.py` + `reports/audit_cross_sectional_deep.md`: Deep benchmark (`EW`, `RiskParity`, single-asset `VolTgt10`), 120-cell parameter plateau (`94.2%` HOLDOUT > 0), and `1x/2x/3x` cost stress-test (`D1 LO_Top2_VolTgt10` holds `+0.70` Sharpe at `3x`; `H4` demoted).
+- `tools/audit_multi_strategy_portfolio.py` + `reports/audit_multi_strategy_portfolio.md`: 5-strategy orthogonal integration, `calendar.csv` `+/-15m` USD news-blackout & rollover gates, `1x/2x/3x` cost stress-test, and 1,000-path Stationary Block Bootstrap (`EqualWeight` HOLDOUT Sharpe `+2.28`, P05 `+1.14`; `InvVol_10VT` `+2.14`, P05 `+1.09`).
+- `src/market_behavior_lab/portfolio.py` + `tests/test_portfolio.py`: Reusable zero-lookahead cross-sectional & multi-strategy portfolio engine (`10 passed`, `ruff check src tests` clean).
+- `reports/MASTER_RESEARCH_REPORT.md`: Complete `v1`–`v15` research synthesis and 4-week demo forward-test roadmap.
 
 ## Next
-- Build **Layer 1 (Adaptive Volatility, Regime & Execution Engine)** combining `GARCH(1,1)` + `Causal HMM` + `Tick-Burst Detector` + `Session Spread Gate`.
-- Test **Layer 2 (Exogenous Alpha Sources)** outside single-broker OHLC: Binance Futures positioning (`funding rate`, `open interest`, `taker flow`) and/or cross-venue macro/futures lead-lag.
+- Execute `>= 4 weeks` demo forward test on `HFMarketsGlobal-Demo4` (`UTC+2`) logging live spread, slippage, and swap against `1x/2x` modeled bands.
