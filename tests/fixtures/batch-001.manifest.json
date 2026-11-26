@@ -1,0 +1,20 @@
+{
+  "manifest_schema": "mbl_batch_manifest_v1",
+  "batch_id": "batch-001",
+  "collector_version": "0.1.0",
+  "terminal_build": "4620",
+  "broker_server": "HFMarketsGlobal-Demo4",
+  "symbol": "XAUUSD",
+  "requested_from_msc": 1732665600000,
+  "requested_to_msc": 1732665660000,
+  "first_tick_time_msc": 1732665600100,
+  "last_tick_time_msc": 1732665601250,
+  "row_count": 4,
+  "file_name": "batch-001.csv",
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "capture_mode": "historical_backfill",
+  "source_time_basis": "unknown",
+  "server_utc_offset_minutes": null,
+  "created_at_utc": "2026-11-27T00:00:00Z",
+  "status": "complete"
+}

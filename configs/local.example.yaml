@@ -1,0 +1,36 @@
+project:
+  name: market-behavior-lab
+  environment: local
+
+paths:
+  # Discover the actual MT5 FILE_COMMON directory on this Mac; do not assume this path.
+  mt5_export_dir: "~/Library/Application Support/net.metaquotes.wine.metatrader5/drive_c/users/user/AppData/Roaming/MetaQuotes/Terminal/Common/Files/market_behavior_lab"
+  raw_dir: "./data/raw"
+  lake_dir: "./data/lake"
+  metadata_dir: "./data/metadata"
+  reports_dir: "./reports"
+
+collection:
+  symbols:
+    - XAUUSD
+    - BTCUSD
+  mode: historical_and_incremental
+  poll_interval_ms: 1000
+  overlap_ms: 5000
+  chunk_minutes: 60
+  max_rows_per_batch: 100000
+  disk_warning_percent: 75
+  disk_stop_percent: 90
+
+time:
+  source_time_basis: unknown  # set to broker_server_time or utc only after verification
+  server_utc_offset_minutes: null
+  normalize_to_utc: false
+
+storage:
+  parquet_compression: zstd
+  preserve_raw_files: true
+  partition_by:
+    - broker_server
+    - symbol
+    - event_date

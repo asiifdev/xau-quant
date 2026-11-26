@@ -1,0 +1,5 @@
+schema_version,batch_id,broker_server,symbol,time,time_msc,bid,ask,last,volume,volume_real,flags,collector_version
+mt5_tick_v1,batch-001,HFMarketsGlobal-Demo4,XAUUSD,1732665600,1732665600100,2650.10,2650.40,,0,0.0,6,0.1.0
+mt5_tick_v1,batch-001,HFMarketsGlobal-Demo4,XAUUSD,1732665600,1732665600100,2650.10,2650.40,,0,0.0,6,0.1.0
+mt5_tick_v1,batch-001,HFMarketsGlobal-Demo4,XAUUSD,1732665601,1732665601250,2650.50,2650.50,,0,0.0,6,0.1.0
+mt5_tick_v1,batch-001,HFMarketsGlobal-Demo4,XAUUSD,1732665600,1732665600900,2650.60,2650.30,,0,0.0,6,0.1.0
