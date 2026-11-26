@@ -141,7 +141,6 @@ def analyze_exp001(df: pd.DataFrame, pt: float) -> dict:
     lb = acorr_ljungbox(arr, lags=[10], return_df=True)
     lb_p = float(lb["lb_pvalue"].iloc[0])
 
-    rho1_all = float(r_all.autocorr(lag=1))
     rho1_is = float(r_is.autocorr(lag=1)) if len(r_is) > 100 else np.nan
     rho1_oos = float(r_oos.autocorr(lag=1)) if len(r_oos) > 100 else np.nan
 
@@ -190,10 +189,10 @@ def analyze_exp002(df: pd.DataFrame) -> dict:
             params = res.params
             garch_persist = float(params.get("alpha[1]", 0.0) + params.get("beta[1]", 0.0))
 
-            # Rolling 1-step forecast using IS-fitted parameters via conditional_volatility
-            # (arch_model fit with last_obs computes conditional_volatility across full sample without refit leakage of params)
-            cond_var = (res.conditional_volatility / 100.0) ** 2
-            # Align to OOS: forecast variance at t-1 predicts realized r_t^2
+            # Causal 1-step-ahead variance forecast on OOS using IS-fitted parameters
+            fcast = res.forecast(horizon=1, start=r_is.index[-1], reindex=False)
+            cond_var = fcast.variance["h.1"] / 10000.0
+            # Align to OOS: forecast made at t-1 predicts realized r_t^2
             pred_garch = cond_var.shift(1).reindex(r_oos.index)
             roll_var = (r.rolling(20).std() ** 2).shift(1).reindex(r_oos.index)
             realized = (r_oos / 100.0) ** 2
@@ -277,7 +276,8 @@ def main() -> None:
         "# Market Behavior Discovery Report (EXP-001, EXP-002, EXP-005)",
         "",
         f"Split kronologis: **IS** `< {SPLIT_DATE.date()}` | **OOS** `>= {SPLIT_DATE.date()}`.",
-        "Sumber data: `data/<SYM>_M1.csv` (timestamp broker server time), di-resample bersih ke `M15` dan `H1`.",
+        "Sumber data: `data/<SYM>_M1.csv` (timestamp broker server time), "
+        "di-resample bersih ke `M15` dan `H1`.",
         "",
     ]
 
@@ -310,12 +310,14 @@ def main() -> None:
         lines.append("### EXP-001: Return Distribution, Persistence & Mean Reversion")
         lines.append("")
         lines.append(
-            "| Sym | Bars | Cost/ATR | Skew | ExKurt | rho1 (IS/OOS) | VR4 (IS/OOS) | z4 (IS/OOS) | VR16 (z16) | Hurst |"
+            "| Sym | Bars | Cost/ATR | Skew | ExKurt | rho1 (IS/OOS) "
+            "| VR4 (IS/OOS) | z4 (IS/OOS) | VR16 (z16) | Hurst |"
         )
         lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
         for _, r in df1.iterrows():
             lines.append(
-                f"| {r['sym']} | {int(r['bars'])} | {r['cost_atr']:.2f} | {r['skew']:+.2f} | {r['kurt']:.1f} | "
+                f"| {r['sym']} | {int(r['bars'])} | {r['cost_atr']:.2f} "
+                f"| {r['skew']:+.2f} | {r['kurt']:.1f} | "
                 f"{r['rho1_is']:+.3f}/{r['rho1_oos']:+.3f} | "
                 f"{r['vr4_is']:.3f}/{r['vr4_oos']:.3f} | "
                 f"{r['z4_is']:+.2f}/{r['z4_oos']:+.2f} | "
@@ -326,28 +328,37 @@ def main() -> None:
         lines.append("### EXP-002: Volatility Clustering & Hourly Seasonality")
         lines.append("")
         lines.append(
-            "| Sym | LB(r^2) p-val | GARCH(1,1) a+b | OOS R2 GARCH | OOS R2 Roll20 | Peak Hr (server) | Trough Hr | Peak/Trough Vol |"
+            "| Sym | LB(r^2) p-val | GARCH(1,1) a+b | OOS R2 GARCH "
+            "| OOS R2 Roll20 | Peak Hr (server) | Trough Hr | Peak/Trough Vol |"
         )
         lines.append("|---|---:|---:|---:|---:|---:|---:|---:|")
         for _, r in df2.iterrows():
             lines.append(
                 f"| {r['sym']} | {r['lb2_p10']:.2e} | {r['garch_ab']:.3f} | "
                 f"{r['r2_garch_oos']:.4f} | {r['r2_roll_oos']:.4f} | "
-                f"{int(r['peak_hr']):02d}:00 | {int(r['trough_hr']):02d}:00 | {r['vol_ratio_hr']:.2f}x |"
+                f"{int(r['peak_hr']):02d}:00 | {int(r['trough_hr']):02d}:00 "
+                f"| {r['vol_ratio_hr']:.2f}x |"
             )
         lines.append("")
 
         lines.append("### EXP-005: Cross-Asset Lag-1 Lead-Lag (Top 12 by |OOS corr|)")
         lines.append("")
         n_sig = int(df5["sig_bonf_both"].sum()) if not df5.empty else 0
-        lines.append(f"Pasangan lolos Bonferroni (p < 0.05/N di IS & OOS, tanda konsisten): **{n_sig}** / {len(df5)}.")
+        lines.append(
+            f"Pasangan lolos Bonferroni (p < 0.05/N di IS & OOS, tanda konsisten): "
+            f"**{n_sig}** / {len(df5)}."
+        )
         lines.append("")
-        lines.append("| Leader (t-1) -> Target (t) | Contemp | Lag1 IS (p) | Lag1 OOS (p) | N OOS | Lolos Bonf |")
+        lines.append(
+            "| Leader (t-1) -> Target (t) | Contemp | Lag1 IS (p) "
+            "| Lag1 OOS (p) | N OOS | Lolos Bonf |"
+        )
         lines.append("|---|---:|---:|---:|---:|:---:|")
         for _, r in df5.head(12).iterrows():
             lines.append(
                 f"| {r['leader']} -> {r['target']} | {r['contemp_corr']:+.3f} | "
-                f"{r['lag1_is']:+.4f} ({r['p_is']:.1e}) | {r['lag1_oos']:+.4f} ({r['p_oos']:.1e}) | "
+                f"{r['lag1_is']:+.4f} ({r['p_is']:.1e}) "
+                f"| {r['lag1_oos']:+.4f} ({r['p_oos']:.1e}) | "
                 f"{int(r['n_oos'])} | {'YES' if r['sig_bonf_both'] else 'no'} |"
             )
         lines.append("")

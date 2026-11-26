@@ -91,3 +91,45 @@ def test_checksum_mismatch_quarantines_batch(tmp_path: Path) -> None:
     s = ingest_all_batches(cfg)
     assert s["committed"] == 0
     assert s["quarantined"] == 1
+
+
+def test_ingest_incremental_poll_manifest_with_offset(tmp_path: Path) -> None:
+    cfg = _stage_fixture(tmp_path)
+    man_path = cfg.paths.mt5_export_dir / "batch-001.manifest.json"
+    manifest = json.loads(man_path.read_text(encoding="utf-8"))
+    manifest["capture_mode"] = "incremental_poll"
+    manifest["source_time_basis"] = "broker_server_time"
+    manifest["server_utc_offset_minutes"] = 120
+    man_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    s = ingest_all_batches(cfg)
+    assert s["discovered"] == 1
+    assert s["committed"] == 1
+    assert s["rows_ingested"] == 4
+
+    pq_files = list((tmp_path / "lake").rglob("*.parquet"))
+    assert len(pq_files) == 1
+    df = pl.read_parquet(pq_files[0])
+    assert df["event_time_utc"].null_count() == 0
+
+
+def test_config_loads_server_utc_offset_120(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "local.yaml"
+    cfg_data = {
+        "paths": {
+            "mt5_export_dir": str(tmp_path / "mt5_export"),
+            "raw_dir": str(tmp_path / "raw"),
+            "lake_dir": str(tmp_path / "lake"),
+            "metadata_dir": str(tmp_path / "metadata"),
+            "reports_dir": str(tmp_path / "reports"),
+        },
+        "time": {
+            "source_time_basis": "broker_server_time",
+            "server_utc_offset_minutes": 120,
+            "normalize_to_utc": False,
+        },
+    }
+    cfg_path.write_text(yaml.safe_dump(cfg_data), encoding="utf-8")
+    cfg = load_config(cfg_path)
+    assert cfg.time.source_time_basis == "broker_server_time"
+    assert cfg.time.server_utc_offset_minutes == 120

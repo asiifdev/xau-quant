@@ -1,26 +1,116 @@
-# xau-quant: XAUUSD research -> ONNX -> MT5 EA
-Broker terminal: HFMarketsGlobal-Demo4 (MT5 macOS/Wine). Fokus XAUUSD.
+# xau-quant — Market Behavior Lab (`mbl`)
 
-## Langkah 1: ekspor data
-1. Salin `mql5/ExportBars.mq5` ke `MQL5/Scripts/` terminal, buka MetaEditor, compile (F7).
-2. Di MT5 jalankan script (Navigator > Scripts > ExportBars), InpSymbol=XAUUSD, TF=M1, Years=3.
-   Hasil: `MQL5/Files/XAUUSD_M1.csv` dan `XAUUSD_spec.csv`.
-3. Unggah keduanya ke Google Drive `MyDrive/xau/`.
+Open-source quantitative market behavior discovery & MetaTrader 5 tick-ingestion framework.  
+Built to test market hypotheses **empirically**—with strict chronological splits (`IS / VALID / HOLDOUT`), multiple-testing corrections (Bonferroni / permutation), and realistic execution costs (`spread + slippage`)—rather than curve-fitting classic indicators.
 
-## Langkah 2: riset di Colab
-Unggah `notebooks/01_xauusd_research.ipynb`, jalankan semua sel. Regenerasi ipynb dari .py:
-`python3 tools/build_ipynb.py notebooks/01_xauusd_research.py notebooks/01_xauusd_research.ipynb`
+---
 
-## Gerbang lolos sebelum lanjut ke EA
-PF > 1.3, expectancy > 0.1R, maxDD < 15%, mayoritas fold OOS positif, lalu forward test demo >= 4 minggu.
-Catatan: waktu data = server time broker; EA live harus memakai server time yang sama untuk fitur `hour`/`dow`.
+## Core Principle
 
-## Ekspor data (satu kali jalan)
-- `ExportBars` : InpSymbols=XAUUSD,EURUSD,USDJPY, M1, 5 tahun -> `<SYM>_M1.csv` + `<SYM>_spec.csv`
-- `ExportCalendar` : kalender ekonomi USD/EUR/JPY/GBP/CNY (importance >= moderate) -> `calendar.csv`
-Salin hasil dari `MQL5/Files/` ke `data/` (atau ke Google Drive untuk Colab).
+> Do not look for patterns that look good on a historical chart. Look for numerical market behaviors that remain statistically valid out-of-sample **after** spread, slippage, and transaction costs.
 
-## Riset
-- `notebooks/01_xauusd_research.py` : baseline M5 (tanpa edge)
-- `notebooks/02_xauusd_v2.py` : kandidat breakout/fade + meta-label M15 (tanpa edge)
-- `tools/event_study.py` : reaksi emas terhadap rilis data USD (butuh calendar.csv). Hasil ringkas di `RESULTS.md`.
+---
+
+## Repository Structure
+
+```text
+xau-quant/
+├── configs/
+│   └── local.example.yaml          # Config template (copy to configs/local.yaml)
+├── mql5/
+│   ├── MBL_TickBackfill.mq5        # Read-only historical CopyTicksRange -> CSV + SHA-256 manifest
+│   ├── MBL_TickIncremental.mq5     # Read-only timer-polled incremental tick collector + manifest
+│   ├── ExportBars.mq5              # Legacy M1 OHLC + symbol spec exporter
+│   └── ExportCalendar.mq5          # MT5 economic calendar exporter
+├── src/market_behavior_lab/        # Core `mbl` Python package
+│   ├── cli.py                      # Typer CLI (`mbl doctor`, `mbl ingest`)
+│   ├── config.py                   # Pydantic v2 config & Wine FILE_COMMON discovery
+│   ├── doctor.py                   # Environment, disk & MT5 path diagnostics
+│   ├── schema.py                   # `mt5_tick_v1` & `mbl_batch_manifest_v1` validation + quality flags
+│   └── ingestion.py                # SHA-256 verification, quarantine, SQLite registry & ZSTD Parquet lake
+├── tools/                          # Reproducible empirical research scripts
+│   ├── behavior_discovery.py       # EXP-001, EXP-002 (GARCH OOS), EXP-005 (Lead-Lag)
+│   ├── exp_ohlc_deep_dive.py       # EXP-003 (Causal HMM), EXP-004 (Compression), EXP-005 gap/cost audit
+│   ├── tick_microstructure.py      # H5: Tick arrival intensity, spread dynamics & tick-burst precursors
+│   ├── exp_lab_manifold.py         # Multi-asset PCA eigenmode residuals & Symbolic Transfer Entropy
+│   ├── exp_lab_tick_hawkes.py      # Event-time Tick-Clock, liquidity absorption & Hawkes intensity
+│   ├── exp_lab_exogenous.py        # Exogenous macro (DXY, US10Y, VIX, GC=F) & Binance Futures OI/Funding
+│   └── ...                         # Legacy search/audit tools (`mega_search.py`, `cost_screen.py`, etc.)
+├── reports/                        # Generated empirical research reports (Markdown)
+├── tests/                          # Automated unit & fixture tests (`pytest`)
+├── RESULTS.md                      # Chronological log of experiments v1–v13
+└── IMPLEMENTATION_STATUS.md        # Current engineering & research status
+```
+
+---
+
+## Quickstart (Local Research Environment)
+
+Requires **Python 3.11+** (tested on macOS ARM64 with `uv`):
+
+```bash
+uv venv .venv --python 3.11
+source .venv/bin/activate
+pip install -e ".[dev]"
+
+# Verify environment & MT5 FILE_COMMON path
+mbl doctor
+
+# Run unit tests & linter
+pytest -q
+ruff check src tests
+```
+
+### MT5 Tick Ingestion Pipeline (`MBL_TickBackfill` → `mbl ingest`)
+1. Copy `configs/local.example.yaml` to `configs/local.yaml` and set `mt5_export_dir` + `server_utc_offset_minutes` (e.g. `120` for `UTC+2`).
+2. Compile `mql5/MBL_TickBackfill.mq5` (and/or `mql5/MBL_TickIncremental.mq5`) in MetaEditor. Both scripts are **read-only** (`CopyTicksRange` only, no trading functions) and emit atomic CSV + `.manifest.json` with `CRYPT_HASH_SHA256`.
+3. Run `MBL_TickBackfill` in MT5, then ingest into ZSTD-compressed Parquet:
+   ```bash
+   mbl ingest
+   ```
+   Batches are verified by SHA-256, tracked idempotently in SQLite (`data/metadata/`), and partitioned under `data/lake/ticks/broker_server=.../symbol=.../source_date=.../`.
+
+---
+
+## Key Empirical Findings & Lessons Learned
+
+All experiments below were evaluated out-of-sample with zero lookahead bias and realistic execution costs. See [research_synthesis_v1.md](reports/research_synthesis_v1.md) and [RESULTS.md](RESULTS.md) for full tables.
+
+### 1. What Failed OOS (After Spread + Slippage)
+- **Classic Indicators (`v1–v12`):** >34,000 configurations across RSI, MACD, Bollinger, EMA, and Conv1D+GRU across 11 instruments → **0 passed** OOS gates.
+- **H1 Cross-Asset Lead-Lag (`EXP-005` / `lab_manifold.md`):** Symbolic Transfer Entropy shows strong `BTC/ETH → USA100/USA500/GER40` information flow in `IS` and `VALID` (`+0.071..+0.095 R`), **but decays in `HOLDOUT >= 2025-07`** (and overnight/weekend reopen gaps are uncapturable at open).
+- **Causal HMM 1-Bar Rules (`EXP-003`) & Compression Breakouts (`EXP-004`):** `0/40` HMM rules and `0/20` compression-breakout rules survived `VALID + HOLDOUT`.
+- **Sub-Minute Tick-Rule / Absorption (`H5` / `lab_tick_hawkes.md`):** `1s`–`5s` autocorrelation is statistically real (`p = 2.08e-207` on 3.21M `XAUUSD` ticks), **but 100% crushed by retail CFD spread** (`0.36` XAUUSD, `1.11` GER40).
+- **Daily Macro (`t-1` DXY, US10Y, VIX, GC=F) & 1h/8h Binance Futures Positioning (`lab_exogenous.md`):** `0` signals passed `VALID > 0 & HOLDOUT > 0 & p < 0.05`.
+
+### 2. What Is Proven & Replicable Out-of-Sample
+- **Tick-Burst Volatility Precursor (`tick_microstructure.md`):** On `4,064,875` real ticks (`XAUUSD` + `GER40`), when `ticks/min > IS_p90`, future `1m` and `5m` realized volatility jumps **`1.87x` (1m)** and **`1.92x` (5m)** in OOS (`p < 1e-27` on both instruments).
+- **GARCH(1,1) Volatility Forecasting (`behavior_discovery_report.md`):** Causal 1-step-ahead `GARCH(1,1)` outperforms `Roll20` on **10/11 instruments** at M15 (e.g. `XAUUSD` OOS $R^2 = 0.0753$).
+- **Tick-Clock Normalization (`lab_tick_hawkes.md`):** Fixed tick-count bars cleanly reduce excess kurtosis compared to wall-clock 1m bars (e.g. `GER40` IS kurtosis `7.57 → 1.74`).
+- **Session Spread Asymmetry (`tick_microstructure.md`):** `GER40` median spread widens to `4.51–5.31` during server hours `03..08` vs `1.11` during `10..22`.
+
+---
+
+## Validation Gates (Before Any Live / EA Deployment)
+1. Strict chronological split: `IS` / `VALID` / `HOLDOUT` (touched once).
+2. Multiple-testing correction (Bonferroni or permutation p-value).
+3. Positive net expectancy after observed `spread + slippage` (`PF > 1.3`, `expR > 0.1R`, `maxDD < 15%`).
+4. Forward demo test `>= 4 weeks` with matching broker server time.
+
+---
+
+## Reports Index
+- [reports/research_synthesis_v1.md](reports/research_synthesis_v1.md) — Consolidated synthesis & 2-layer architecture
+- [reports/behavior_discovery_report.md](reports/behavior_discovery_report.md) — EXP-001, EXP-002 (GARCH OOS), EXP-005
+- [reports/ohlc_deep_dive.md](reports/ohlc_deep_dive.md) — EXP-003 (Causal HMM), EXP-004, EXP-005 gap/cost audit
+- [reports/tick_microstructure.md](reports/tick_microstructure.md) — H5 tick-level microstructure on 4.06M ticks
+- [reports/lab_manifold.md](reports/lab_manifold.md) — Multi-asset PCA & Symbolic Transfer Entropy
+- [reports/lab_tick_hawkes.md](reports/lab_tick_hawkes.md) — Event-time Tick-Clock, absorption & Hawkes intensity
+- [reports/lab_exogenous.md](reports/lab_exogenous.md) — Macro (`DXY/US10Y/VIX/GC=F`) & Binance Futures positioning
+
+---
+
+## Legacy Colab / OHLC Export Workflow
+- `ExportBars.mq5`: `InpSymbols=XAUUSD,EURUSD,USDJPY`, `M1`, 5 years → `<SYM>_M1.csv` + `<SYM>_spec.csv`
+- `ExportCalendar.mq5`: economic calendar (`importance >= moderate`) → `calendar.csv`
+- `notebooks/01_xauusd_research.py`, `notebooks/02_xauusd_v2.py`, `tools/event_study.py`

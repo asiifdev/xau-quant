@@ -17,6 +17,30 @@ input string InpCollectorVer   = "0.1.0";
 
 long g_cursor_msc = 0;
 
+string ComputeFileSha256(const string rel_path)
+{
+   int rh = FileOpen(rel_path, FILE_READ | FILE_BIN | FILE_COMMON);
+   if(rh == INVALID_HANDLE) return "ERROR_READ";
+   uint sz = (uint)FileSize(rh);
+   uchar data[];
+   if(sz > 0)
+   {
+      ArrayResize(data, sz);
+      FileReadArray(rh, data, 0, sz);
+   }
+   FileClose(rh);
+
+   uchar key[];
+   uchar hash[];
+   int res = CryptEncode(CRYPT_HASH_SHA256, data, key, hash);
+   if(res <= 0) return "ERROR_HASH";
+
+   string hex = "";
+   for(int i = 0; i < ArraySize(hash); i++)
+      hex += StringFormat("%02x", hash[i]);
+   return hex;
+}
+
 string CursorFile()
 {
    string sym = (InpSymbol == "" ? _Symbol : InpSymbol);
@@ -79,15 +103,17 @@ void OnTimer()
 
    string batch_id = StringFormat("inc_%s_%I64d_%I64d", sym, from_msc, to_msc);
    string csv_tmp  = InpOutSubdir + "\\" + batch_id + ".csv.tmp";
-   string csv_path = InpOutSubdir + "\\" + batch_id + ".csv";
+   string csv_name = batch_id + ".csv";
+   string csv_path = InpOutSubdir + "\\" + csv_name;
 
    int fh = FileOpen(csv_tmp, FILE_WRITE | FILE_CSV | FILE_ANSI | FILE_COMMON, ",");
    if(fh == INVALID_HANDLE) return;
 
    FileWriteString(fh, "schema_version,batch_id,broker_server,symbol,time,time_msc,bid,ask,last,volume,volume_real,flags,collector_version\n");
-   long last_msc = g_cursor_msc;
+   long first_msc = 0, last_msc = g_cursor_msc;
    for(int i = 0; i < copied; i++)
    {
+      if(i == 0) first_msc = (long)ticks[i].time_msc;
       last_msc = (long)ticks[i].time_msc;
       string row = StringFormat("mt5_tick_v1,%s,%s,%s,%I64d,%I64d,%.8f,%.8f,%.8f,%I64u,%.8f,%u,%s\n",
                                 batch_id, server, sym,
@@ -100,6 +126,49 @@ void OnTimer()
    FileFlush(fh);
    FileClose(fh);
    FileMove(csv_tmp, FILE_COMMON, csv_path, FILE_COMMON | FILE_REWRITE);
+
+   MqlDateTime gmt;
+   TimeToStruct(TimeGMT(), gmt);
+   string created_iso = StringFormat("%04d-%02d-%02dT%02d:%02d:%02dZ",
+                                     gmt.year, gmt.mon, gmt.day, gmt.hour, gmt.min, gmt.sec);
+
+   string sha_hex  = ComputeFileSha256(csv_path);
+   string man_tmp  = InpOutSubdir + "\\" + batch_id + ".manifest.json.tmp";
+   string man_path = InpOutSubdir + "\\" + batch_id + ".manifest.json";
+   int mh = FileOpen(man_tmp, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(mh != INVALID_HANDLE)
+   {
+      string mjson = StringFormat(
+         "{\n"
+         "  \"manifest_schema\": \"mbl_batch_manifest_v1\",\n"
+         "  \"batch_id\": \"%s\",\n"
+         "  \"collector_version\": \"%s\",\n"
+         "  \"terminal_build\": \"%d\",\n"
+         "  \"broker_server\": \"%s\",\n"
+         "  \"symbol\": \"%s\",\n"
+         "  \"requested_from_msc\": %I64d,\n"
+         "  \"requested_to_msc\": %I64d,\n"
+         "  \"first_tick_time_msc\": %I64d,\n"
+         "  \"last_tick_time_msc\": %I64d,\n"
+         "  \"row_count\": %d,\n"
+         "  \"file_name\": \"%s\",\n"
+         "  \"sha256\": \"%s\",\n"
+         "  \"capture_mode\": \"incremental_poll\",\n"
+         "  \"source_time_basis\": \"broker_server_time\",\n"
+         "  \"server_utc_offset_minutes\": 120,\n"
+         "  \"created_at_utc\": \"%s\",\n"
+         "  \"status\": \"complete\"\n"
+         "}\n",
+         batch_id, InpCollectorVer, TerminalInfoInteger(TERMINAL_BUILD),
+         server, sym, from_msc, to_msc,
+         first_msc, last_msc,
+         copied, csv_name, sha_hex, created_iso
+      );
+      FileWriteString(mh, mjson);
+      FileFlush(mh);
+      FileClose(mh);
+      FileMove(man_tmp, FILE_COMMON, man_path, FILE_COMMON | FILE_REWRITE);
+   }
 
    g_cursor_msc = last_msc;
    SaveCursor(g_cursor_msc);
