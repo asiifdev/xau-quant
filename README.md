@@ -27,7 +27,8 @@ xau-quant/
 │   ├── config.py                   # Pydantic v2 config & Wine FILE_COMMON discovery
 │   ├── doctor.py                   # Environment, disk & MT5 path diagnostics
 │   ├── schema.py                   # `mt5_tick_v1` & `mbl_batch_manifest_v1` validation + quality flags
-│   └── ingestion.py                # SHA-256 verification, quarantine, SQLite registry & ZSTD Parquet lake
+│   ├── ingestion.py                # SHA-256 verification, quarantine, SQLite registry & ZSTD Parquet lake
+│   └── portfolio.py                # Zero-lookahead cross-sectional, multi-strategy ERC/InvVol & bootstrap engine
 ├── tools/                          # Reproducible empirical research scripts
 │   ├── behavior_discovery.py       # EXP-001, EXP-002 (GARCH OOS), EXP-005 (Lead-Lag)
 │   ├── exp_ohlc_deep_dive.py       # EXP-003 (Causal HMM), EXP-004 (Compression), EXP-005 gap/cost audit
@@ -100,6 +101,9 @@ All experiments below were evaluated out-of-sample with zero lookahead bias and 
 ---
 
 ## Reports Index
+- [reports/MASTER_RESEARCH_REPORT.md](reports/MASTER_RESEARCH_REPORT.md) — **Master Synthesis (`v1` → `v15`)**: benchmarks, plateau, bootstrap & deployment roadmap
+- [reports/audit_cross_sectional_deep.md](reports/audit_cross_sectional_deep.md) — Deep benchmark, 120-cell plateau & `1x/2x/3x` cost stress-test of `D1/H4` rotation
+- [reports/audit_multi_strategy_portfolio.md](reports/audit_multi_strategy_portfolio.md) — 5-strategy integration, news-blackout gate & 1,000-path block bootstrap
 - [reports/research_synthesis_v1.md](reports/research_synthesis_v1.md) — Consolidated synthesis & 2-layer architecture
 - [reports/behavior_discovery_report.md](reports/behavior_discovery_report.md) — EXP-001, EXP-002 (GARCH OOS), EXP-005
 - [reports/ohlc_deep_dive.md](reports/ohlc_deep_dive.md) — EXP-003 (Causal HMM), EXP-004, EXP-005 gap/cost audit
