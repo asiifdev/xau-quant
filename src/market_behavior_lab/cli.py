@@ -14,6 +14,7 @@ from market_behavior_lab.adaptive_signals import (
     AdaptiveHybridSignalEngine,
 )
 from market_behavior_lab.config import load_config
+from market_behavior_lab.demo_executor import DemoExecConfig, run_demo_rebalance
 from market_behavior_lab.doctor import collect_diagnostics
 from market_behavior_lab.ingestion import ingest_all_batches
 from market_behavior_lab.mt5_bridge import sync_m1_csvs
@@ -408,3 +409,81 @@ def sync(
             str(info.get("last_time", "-")),
         )
     console.print(table)
+
+
+@app.command(name="demo-exec")
+def demo_exec(
+    data_dir: Path = typer.Option(
+        Path("data"), "--data-dir", help="Directory containing *_M1.csv and *_spec.csv."
+    ),
+    calendar: Path | None = typer.Option(
+        None, "--calendar", help="Path to calendar.csv."
+    ),
+    ledger: Path = typer.Option(
+        Path("data/demo_exec_ledger.jsonl"),
+        "--ledger",
+        help="JSONL demo execution ledger output path.",
+    ),
+    capital_usd: float = typer.Option(
+        10_000.0, "--capital-usd", help="Notional USD capital basis for lot sizing."
+    ),
+    execute: bool = typer.Option(
+        False, "--execute", help="Actually submit orders to MT5 DEMO account (default: dry-run)."
+    ),
+    sync_mt5: bool = typer.Option(
+        False, "--sync-mt5", help="Sync latest M1 bars from live MT5 MCP first."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Output execution summary as JSON."),
+) -> None:
+    """DEMO-ONLY rebalance executor for adaptive_hybrid_v2 (aborts on non-demo accounts)."""
+    aliases = _get_symbol_aliases()
+    if sync_mt5:
+        sync_m1_csvs(data_dir=data_dir, symbol_aliases=aliases)
+    res = run_demo_rebalance(
+        data_dir=data_dir,
+        calendar_path=calendar,
+        ledger_path=ledger,
+        exec_cfg=DemoExecConfig(capital_usd=capital_usd),
+        execute=execute,
+        symbol_aliases=aliases,
+    )
+    if as_json:
+        typer.echo(json.dumps(res, indent=2))
+        return
+
+    table = Table(
+        title=f"mbl demo-exec — {res['strategy']} ({'LIVE DEMO' if execute else 'DRY-RUN'})"
+    )
+    table.add_column("Field", style="cyan")
+    table.add_column("Value", style="white")
+    table.add_row(
+        "Account", f"{res['account_login']} @ {res['account_server']} ({res['account_type']})"
+    )
+    table.add_row("Bar Date", str(res["bar_date"]))
+    table.add_row(
+        "Gross Leverage / Idle", f"{res['gross_leverage']:.4f} / {res['idle_capital']:.4f}"
+    )
+    table.add_row("Ignored Other-EA Pos", str(res["ignored_non_mbl_positions"]))
+    table.add_row("Planned/Exec Actions", str(len(res["actions"])))
+    console.print(table)
+
+    if res["actions"]:
+        act_t = Table(title="Demo Rebalance Actions")
+        act_t.add_column("Symbol", style="cyan")
+        act_t.add_column("Action")
+        act_t.add_column("Target Wt", justify="right")
+        act_t.add_column("Cur Lots", justify="right")
+        act_t.add_column("Target Lots", justify="right")
+        act_t.add_column("Delta", justify="right")
+        act_t.add_column("Executed")
+        for a in res["actions"]:
+            act_t.add_row(
+                str(a.get("symbol", "-")),
+                str(a.get("action", "-")),
+                f"{a.get('target_weight', 0.0):.4f}",
+                f"{a.get('current_lots', 0.0):.2f}",
+                f"{a.get('target_lots', 0.0):.2f}",
+                f"{a.get('delta_lots', 0.0):+.2f}",
+                str(a.get("executed", False)),
+            )
+        console.print(act_t)
