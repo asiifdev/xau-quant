@@ -213,6 +213,15 @@ def _tick_worker() -> None:
                         )
 
         # Build live Market Watch ticks + live candle update
+        # Use BTCUSD tick time as live server-clock reference (24/7) to detect closed markets
+        ref_tick_time = 0
+        btc_bsym = STATE.sym_map.get("BTCUSD")
+        if btc_bsym:
+            with STATE.mt5_lock:
+                bt = mt5.symbol_info_tick(btc_bsym)
+            if bt is not None:
+                ref_tick_time = bt.time
+
         mw_rows: list[dict[str, Any]] = []
         for sym, bsym in STATE.sym_map.items():
             with STATE.mt5_lock:
@@ -220,6 +229,8 @@ def _tick_worker() -> None:
                 info = mt5.symbol_info(bsym)
             if tick is None or info is None:
                 continue
+            is_crypto = bsym.startswith("#")
+            market_open = is_crypto or (ref_tick_time == 0 or abs(ref_tick_time - tick.time) <= 300)
             pred = STATE.preds_cache.get(sym)
             last_candle = None
             ghost_candle = None
@@ -263,6 +274,10 @@ def _tick_worker() -> None:
                 {
                     "symbol": sym,
                     "broker_symbol": bsym,
+                    "category": (
+                        "CRYPTO" if is_crypto else ("METAL" if sym == "XAUUSD" else "FOREX")
+                    ),
+                    "market_open": market_open,
                     "bid": round(tick.bid, info.digits),
                     "ask": round(tick.ask, info.digits),
                     "spr": info.spread,
@@ -278,13 +293,16 @@ def _tick_worker() -> None:
                 }
             )
 
-        mw_rows.sort(key=lambda r: r["conf"], reverse=True)
+        # Sort OPEN markets first, then by highest confidence
+        mw_rows.sort(key=lambda r: (r["market_open"], r["conf"]), reverse=True)
 
-        # Auto-trade entries on closed bar signals
+        # Auto-trade entries on closed bar signals (only OPEN markets)
         if cfg["auto_trade_enabled"] and len(pos_list) < int(cfg["max_positions"]):
             for r in mw_rows:
                 if len(pos_list) >= int(cfg["max_positions"]):
                     break
+                if not r["market_open"]:
+                    continue
                 sym = r["symbol"]
                 bsym = r["broker_symbol"]
                 if r["direction"] == "NEUTRAL" or bsym in owned_syms or sym not in STATE.bars_cache:
@@ -407,6 +425,8 @@ async def lifespan(_app: FastAPI):
             other = "BTCUSD" if "BTCUSD" in STATE.sym_map else "EURUSD"
         elif sym == "BTCUSD":
             other = "XAUUSD" if "XAUUSD" in STATE.sym_map else "EURUSD"
+        elif bsym.startswith("#"):
+            other = "BTCUSD" if "BTCUSD" in STATE.sym_map else "XAUUSD"
         elif sym == "EURUSD":
             other = "XAUUSD" if "XAUUSD" in STATE.sym_map else "GBPUSD"
         else:

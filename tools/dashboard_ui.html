@@ -97,6 +97,36 @@
     }
     .mw-row:hover { background: #172033; }
     .mw-row.active { background: #1e293b; border-left: 3px solid var(--blue); }
+    .mw-row.closed { opacity: 0.45; }
+    .px-cell {
+      padding: 2px 4px;
+      border-radius: 3px;
+      transition: background 0.35s ease, color 0.35s ease;
+    }
+    .px-up { color: var(--green) !important; background: rgba(16,185,129,0.22); }
+    .px-dn { color: var(--red) !important; background: rgba(239,68,68,0.22); }
+    .mw-tools {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .mw-search {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid #374151;
+      border-radius: 5px;
+      padding: 5px 8px;
+      font-size: 11px;
+    }
+    .mw-tabs { display: flex; gap: 4px; }
+    .tab-btn {
+      flex: 1; background: #1a2232; color: var(--muted); border: 1px solid #263145;
+      border-radius: 4px; padding: 3px 0; font-size: 10px; font-weight: 700; cursor: pointer;
+    }
+    .tab-btn.active { background: var(--blue); color: #fff; border-color: var(--blue); }
     .chart-area {
       position: relative;
       display: flex;
@@ -171,14 +201,24 @@
         <span>Market Watch (Tick Live)</span>
         <span id="pairCount">0</span>
       </div>
+      <div class="mw-tools">
+        <input class="mw-search" id="mwSearch" placeholder="Search pair (e.g. ETH, XAU, JPY)..." oninput="renderMW()" />
+        <div class="mw-tabs">
+          <button class="tab-btn active" onclick="setFilter('ALL', this)">ALL</button>
+          <button class="tab-btn" onclick="setFilter('OPEN', this)">OPEN</button>
+          <button class="tab-btn" onclick="setFilter('CRYPTO', this)">CRYPTO</button>
+          <button class="tab-btn" onclick="setFilter('FOREX', this)">FOREX</button>
+        </div>
+      </div>
       <div class="mw-list" id="mwList"></div>
     </aside>
 
     <section class="chart-area">
       <div class="chart-toolbar">
         <div style="display:flex;align-items:center;gap:10px;">
-          <b style="font-size:15px;" id="activeSym">XAUUSD</b>
-          <span id="activePrice" style="font-size:13px;color:#fff;">-</span>
+          <b style="font-size:15px;" id="activeSym">-</b>
+          <span class="badge neutral" id="activeMarketState">-</span>
+          <span id="activePrice" class="px-cell" style="font-size:13px;color:#fff;font-variant-numeric:tabular-nums;">-</span>
           <span class="badge neutral" id="activeDir">NEUTRAL</span>
           <span style="color:var(--muted)" id="activeProbs">P(UP)=- | Conf=-</span>
         </div>
@@ -241,7 +281,11 @@
   </div>
 
   <script>
-    let selectedSym = "XAUUSD";
+    let selectedSym = localStorage.getItem("mbl_selected_sym") || "";
+    let mwFilter = "ALL";
+    let latestMW = [];
+    const prevPrices = {};
+    const priceFlash = {};
     let chart, candleSeries, ghostSeries, ema9Series, ema21Series, ema84Series, donHiSeries, donLoSeries;
     let priceLines = [];
 
@@ -281,7 +325,9 @@
     }
 
     async function loadChart(sym) {
+      if (!sym) return;
       selectedSym = sym;
+      localStorage.setItem("mbl_selected_sym", sym);
       document.getElementById("activeSym").textContent = sym;
       const res = await fetch(`/api/chart/${encodeURIComponent(sym)}`);
       if (!res.ok) return;
@@ -308,6 +354,41 @@
       if (data.plan_text) document.getElementById("omPlanText").textContent = data.plan_text;
     }
 
+    function setFilter(f, btn) {
+      mwFilter = f;
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      renderMW();
+    }
+
+    function renderMW() {
+      const q = (document.getElementById("mwSearch").value || "").trim().toUpperCase();
+      const filtered = latestMW.filter(r => {
+        if (mwFilter === "OPEN" && !r.market_open) return false;
+        if (mwFilter === "CRYPTO" && r.category !== "CRYPTO") return false;
+        if (mwFilter === "FOREX" && r.category !== "FOREX") return false;
+        if (q && !r.symbol.toUpperCase().includes(q) && !r.broker_symbol.toUpperCase().includes(q)) return false;
+        return true;
+      });
+      document.getElementById("pairCount").textContent = `${filtered.length}/${latestMW.length}`;
+      const mw = document.getElementById("mwList");
+      mw.innerHTML = filtered.map(r => {
+        const cls = !r.market_open ? "neutral" : (r.direction === "UP" ? "up" : (r.direction === "DOWN" ? "down" : "neutral"));
+        const label = !r.market_open ? "CLOSED" : r.direction;
+        const act = r.symbol === selectedSym ? "active" : "";
+        const closedCls = r.market_open ? "" : "closed";
+        const fl = priceFlash[r.symbol];
+        const pxCls = fl ? fl.cls : "";
+        return `<div class="mw-row ${act} ${closedCls}" onclick="loadChart('${r.symbol}')">
+          <b>${r.symbol}</b>
+          <span class="px-cell ${pxCls}" style="color:var(--text);text-align:right;">${r.bid}</span>
+          <span style="color:var(--muted);text-align:right;font-size:10px;">s:${r.spr}</span>
+          <span class="badge ${cls}" style="text-align:center;">${label}</span>
+          <span style="text-align:right">${(r.conf*100).toFixed(0)}%</span>
+        </div>`;
+      }).join("");
+    }
+
     function connectWS() {
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const ws = new WebSocket(`${proto}://${location.host}/ws`);
@@ -327,24 +408,33 @@
           mb.textContent = msg.config.auto_trade_enabled ? "AUTO-TRADE ON" : "DRY-RUN";
           mb.className = "badge " + (msg.config.auto_trade_enabled ? "up" : "neutral");
         }
-        if (msg.market_watch) {
-          document.getElementById("pairCount").textContent = msg.market_watch.length;
-          const mw = document.getElementById("mwList");
-          mw.innerHTML = msg.market_watch.map(r => {
-            const cls = r.direction === "UP" ? "up" : (r.direction === "DOWN" ? "down" : "neutral");
-            const act = r.symbol === selectedSym ? "active" : "";
-            return `<div class="mw-row ${act}" onclick="loadChart('${r.symbol}')">
-              <b>${r.symbol}</b>
-              <span style="color:var(--text);text-align:right;">${r.bid}</span>
-              <span style="color:var(--muted);text-align:right;font-size:10px;">s:${r.spr}</span>
-              <span class="badge ${cls}" style="text-align:center;">${r.direction}</span>
-              <span style="text-align:right">${(r.conf*100).toFixed(0)}%</span>
-            </div>`;
-          }).join("");
+        if (msg.market_watch && msg.market_watch.length > 0) {
+          const nowMs = Date.now();
+          msg.market_watch.forEach(r => {
+            const prev = prevPrices[r.symbol];
+            if (prev !== undefined && r.bid !== prev) {
+              priceFlash[r.symbol] = { cls: r.bid > prev ? "px-up" : "px-dn", until: nowMs + 700 };
+            } else if (priceFlash[r.symbol] && priceFlash[r.symbol].until < nowMs) {
+              delete priceFlash[r.symbol];
+            }
+            prevPrices[r.symbol] = r.bid;
+          });
+          latestMW = msg.market_watch;
+          if (!selectedSym || !latestMW.some(x => x.symbol === selectedSym)) {
+            const firstOpen = latestMW.find(x => x.market_open) || latestMW[0];
+            loadChart(firstOpen.symbol);
+          }
+          renderMW();
 
-          const cur = msg.market_watch.find(x => x.symbol === selectedSym);
+          const cur = latestMW.find(x => x.symbol === selectedSym);
           if (cur) {
-            document.getElementById("activePrice").textContent = `${cur.bid} / ${cur.ask} (spr ${cur.spr})`;
+            const ms = document.getElementById("activeMarketState");
+            ms.textContent = cur.market_open ? "OPEN" : "CLOSED";
+            ms.className = "badge " + (cur.market_open ? "up" : "down");
+            const ap = document.getElementById("activePrice");
+            ap.textContent = `${cur.bid} / ${cur.ask} (spr ${cur.spr})`;
+            const fl = priceFlash[cur.symbol];
+            ap.className = "px-cell " + (fl ? fl.cls : "");
             const ad = document.getElementById("activeDir");
             ad.textContent = cur.direction;
             ad.className = "badge " + (cur.direction === "UP" ? "up" : (cur.direction === "DOWN" ? "down" : "neutral"));
@@ -427,7 +517,7 @@
     }
 
     initChart();
-    loadChart(selectedSym);
+    if (selectedSym) loadChart(selectedSym);
     connectWS();
   </script>
 </body>

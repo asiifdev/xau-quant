@@ -92,6 +92,11 @@ def discover_universe(include_exotics: bool = False) -> dict[str, str]:
 
     all_syms = mt5.symbols_get() or ()
     for s in all_syms:
+        if "Crypto\\Major" in s.path and s.name.endswith("USD"):
+            canon = s.name.lstrip("#")
+            if mt5.symbol_select(s.name, True):
+                sym_map[canon] = s.name
+            continue
         if "Forex" not in s.path:
             continue
         name = s.name
@@ -625,6 +630,8 @@ def main() -> None:
                 other = "BTCUSD" if "BTCUSD" in sym_map else "EURUSD"
             elif sym == "BTCUSD":
                 other = "XAUUSD" if "XAUUSD" in sym_map else "EURUSD"
+            elif bsym.startswith("#"):
+                other = "BTCUSD" if "BTCUSD" in sym_map else "XAUUSD"
             elif sym == "EURUSD":
                 other = "XAUUSD" if "XAUUSD" in sym_map else "GBPUSD"
             else:
