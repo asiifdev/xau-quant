@@ -112,7 +112,7 @@ def main() -> None:
             lots = calc_safe_risk_lots(sym, sample_sl, args.risk_pct, args.max_lots)
             print(
                 f"  {sym}: bid={tick.bid} ask={tick.ask} spread={info.spread} "
-                f"tick_val={info.trade_tick_value} | safe_lots(500pt SL)={lots}"
+                f"tick_val={info.tick_value} | safe_lots(500pt SL)={lots}"
             )
     finally:
         mt5.shutdown()

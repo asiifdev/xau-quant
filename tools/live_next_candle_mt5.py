@@ -304,8 +304,8 @@ def calc_safe_lots(
     vmin = info.volume_min if info.volume_min > 0 else 0.01
     vmax = min(info.volume_max if info.volume_max > 0 else max_lots, max_lots)
     step = info.volume_step if info.volume_step > 0 else 0.01
-    tick_val = info.trade_tick_value
-    tick_size = info.trade_tick_size
+    tick_val = info.tick_value
+    tick_size = info.tick_size
     if acc.equity <= 0 or sl_dist <= 0 or tick_val <= 0 or tick_size <= 0:
         return vmin
 
@@ -386,7 +386,7 @@ def manage_open_positions(
             point=float(info.point),
         )
         if new_sl is not None:
-            norm_sl = normalize_price(new_sl, info.digits, info.trade_tick_size)
+            norm_sl = normalize_price(new_sl, info.digits, info.tick_size)
             req = {
                 "action": mt5.TRADE_ACTION_SLTP,
                 "position": pos.ticket,
@@ -511,12 +511,12 @@ def cycle_once(
         sl_px = normalize_price(
             entry_px - sl_dist if is_buy else entry_px + sl_dist,
             info.digits,
-            info.trade_tick_size,
+            info.tick_size,
         )
         tp_px = normalize_price(
             entry_px + tp_dist if is_buy else entry_px - tp_dist,
             info.digits,
-            info.trade_tick_size,
+            info.tick_size,
         )
         lots = calc_safe_lots(bsym, sl_dist, risk_pct, max_lots)
 

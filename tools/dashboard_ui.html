@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MBL Dual-Model MT5 Live Dashboard</title>
+  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #111827;
+      --border: #1f2937;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --green: #10b981;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --blue: #3b82f6;
+      --purple: #a855f7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      font-size: 12px;
+    }
+    header {
+      height: 46px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      gap: 12px;
+    }
+    .brand { font-weight: 700; font-size: 14px; color: #fff; display: flex; align-items: center; gap: 8px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; }
+    .acc-bar { display: flex; gap: 16px; color: var(--muted); }
+    .acc-bar span b { color: var(--text); }
+    .btn {
+      background: #1f2937; color: var(--text); border: 1px solid #374151;
+      padding: 6px 12px; border-radius: 6px; cursor: pointer; font-weight: 600;
+    }
+    .btn:hover { background: #374151; }
+    .btn-primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .btn-primary:hover { opacity: 0.9; }
+    .badge {
+      padding: 2px 7px; border-radius: 4px; font-weight: 700; font-size: 11px;
+    }
+    .up { background: rgba(16,185,129,0.18); color: var(--green); }
+    .down { background: rgba(239,68,68,0.18); color: var(--red); }
+    .neutral { background: rgba(156,163,175,0.15); color: var(--muted); }
+
+    .main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 345px 1fr;
+      grid-template-rows: 1fr 220px;
+      min-height: 0;
+    }
+    .sidebar {
+      grid-row: 1 / 3;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .panel-title {
+      padding: 8px 12px;
+      font-weight: 700;
+      border-bottom: 1px solid var(--border);
+      color: var(--muted);
+      text-transform: uppercase;
+      font-size: 11px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .mw-list { flex: 1; overflow-y: auto; }
+    .mw-row {
+      display: grid;
+      grid-template-columns: 72px 86px 46px 64px 44px;
+      padding: 7px 10px;
+      border-bottom: 1px solid #161e2e;
+      cursor: pointer;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .mw-row:hover { background: #172033; }
+    .mw-row.active { background: #1e293b; border-left: 3px solid var(--blue); }
+    .chart-area {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--bg);
+    }
+    .chart-toolbar {
+      padding: 7px 14px;
+      background: #0e1420;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .legend { display: flex; gap: 14px; font-size: 11px; color: var(--muted); align-items: center; }
+    #chart { flex: 1; min-height: 0; }
+
+    .bottom {
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      min-height: 0;
+    }
+    .box { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+    .box-body { flex: 1; overflow-y: auto; padding: 4px 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #1a2232; }
+    th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+
+    .modal-backdrop {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.65);
+      align-items: center; justify-content: center; z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      width: 420px; padding: 18px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .form-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .form-row label { color: var(--muted); }
+    .form-row input, .form-row select {
+      background: var(--bg); color: var(--text); border: 1px solid #374151;
+      padding: 5px 8px; border-radius: 5px; width: 150px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot" id="wsDot"></span>
+      MBL Dual-Model MT5 Live
+      <span class="badge" id="modeBadge">...</span>
+    </div>
+    <div class="acc-bar">
+      <span>Account: <b id="accLogin">-</b></span>
+      <span>Balance: <b id="accBal">-</b></span>
+      <span>Equity: <b id="accEq">-</b></span>
+      <span>Open: <b id="openCnt">0/5</b></span>
+    </div>
+    <div>
+      <button class="btn" onclick="openSettings()">Config (SQLite)</button>
+    </div>
+  </header>
+
+  <div class="main">
+    <aside class="sidebar">
+      <div class="panel-title">
+        <span>Market Watch (Tick Live)</span>
+        <span id="pairCount">0</span>
+      </div>
+      <div class="mw-list" id="mwList"></div>
+    </aside>
+
+    <section class="chart-area">
+      <div class="chart-toolbar">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <b style="font-size:15px;" id="activeSym">XAUUSD</b>
+          <span id="activePrice" style="font-size:13px;color:#fff;">-</span>
+          <span class="badge neutral" id="activeDir">NEUTRAL</span>
+          <span style="color:var(--muted)" id="activeProbs">P(UP)=- | Conf=-</span>
+        </div>
+        <div class="legend">
+          <span style="color:#f59e0b">― EMA9</span>
+          <span style="color:#3b82f6">― EMA21</span>
+          <span style="color:#a855f7">― EMA84(H1)</span>
+          <span style="color:#6b7280">- - Donch20</span>
+          <span style="color:#9ca3af">▯ Ghost Next (α∝Conf)</span>
+          <span id="omPlanText" style="color:#10b981;">OM: -</span>
+        </div>
+      </div>
+      <div id="chart"></div>
+    </section>
+
+    <section class="bottom">
+      <div class="box">
+        <div class="panel-title">Open Positions (Model 2 BE & Trailing Active)</div>
+        <div class="box-body">
+          <table>
+            <thead>
+              <tr><th>Ticket</th><th>Symbol</th><th>Type</th><th>Lots</th><th>Open</th><th>SL</th><th>TP</th><th>Profit</th></tr>
+            </thead>
+            <tbody id="posBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="box" style="border-right:none;">
+        <div class="panel-title">Execution & Skip Log (SQLite)</div>
+        <div class="box-body">
+          <table>
+            <thead>
+              <tr><th>Time</th><th>Event</th><th>Symbol</th><th>Detail</th></tr>
+            </thead>
+            <tbody id="logBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="cfgModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <b style="font-size:14px;">Runtime Config (SQLite + Cache)</b>
+        <button class="btn" onclick="closeSettings()">✕</button>
+      </div>
+      <div class="form-row"><label>Auto-Trade Demo</label><input type="checkbox" id="cfg_auto" style="width:auto;" /></div>
+      <div class="form-row"><label>Min Confidence (%)</label><input type="number" step="1" min="2" max="90" id="cfg_conf" /></div>
+      <div class="form-row"><label>Risk % per Trade</label><input type="number" step="0.05" id="cfg_risk" /></div>
+      <div class="form-row"><label>Max Lots Cap</label><input type="number" step="0.01" id="cfg_maxlots" /></div>
+      <div class="form-row"><label>Max Open Positions</label><input type="number" step="1" id="cfg_maxpos" /></div>
+      <div class="form-row"><label>Spread Gate Mult (0=Off)</label><input type="number" step="0.05" id="cfg_spread" /></div>
+      <div class="form-row"><label>Tick Poll (ms)</label><input type="number" step="100" id="cfg_poll" /></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;">
+        <button class="btn" onclick="closeSettings()">Cancel</button>
+        <button class="btn btn-primary" onclick="saveSettings()">Save to SQLite</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let selectedSym = "XAUUSD";
+    let chart, candleSeries, ghostSeries, ema9Series, ema21Series, ema84Series, donHiSeries, donLoSeries;
+    let priceLines = [];
+
+    function initChart() {
+      const el = document.getElementById("chart");
+      chart = LightweightCharts.createChart(el, {
+        layout: { background: { color: "#0b0f17" }, textColor: "#9ca3af" },
+        grid: { vertLines: { color: "#151c2c" }, horzLines: { color: "#151c2c" } },
+        timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 6 },
+        rightPriceScale: { borderColor: "#1f2937" },
+      });
+      candleSeries = chart.addCandlestickSeries({
+        upColor: "#10b981", downColor: "#ef4444", borderVisible: false,
+        wickUpColor: "#10b981", wickDownColor: "#ef4444"
+      });
+      ghostSeries = chart.addCandlestickSeries({
+        upColor: "rgba(16,185,129,0.25)", downColor: "rgba(239,68,68,0.25)",
+        borderVisible: true,
+        borderUpColor: "rgba(16,185,129,0.45)", borderDownColor: "rgba(239,68,68,0.45)",
+        wickUpColor: "rgba(16,185,129,0.35)", wickDownColor: "rgba(239,68,68,0.35)",
+        priceLineVisible: false, lastValueVisible: false
+      });
+      ema9Series = chart.addLineSeries({ color: "#f59e0b", lineWidth: 1, priceLineVisible: false });
+      ema21Series = chart.addLineSeries({ color: "#3b82f6", lineWidth: 1, priceLineVisible: false });
+      ema84Series = chart.addLineSeries({ color: "#a855f7", lineWidth: 1, priceLineVisible: false });
+      donHiSeries = chart.addLineSeries({ color: "#6b7280", lineWidth: 1, lineStyle: 2, priceLineVisible: false });
+      donLoSeries = chart.addLineSeries({ color: "#6b7280", lineWidth: 1, lineStyle: 2, priceLineVisible: false });
+
+      new ResizeObserver(() => {
+        chart.applyOptions({ width: el.clientWidth, height: el.clientHeight });
+      }).observe(el);
+    }
+
+    function clearPriceLines() {
+      priceLines.forEach(pl => candleSeries.removePriceLine(pl));
+      priceLines = [];
+    }
+
+    async function loadChart(sym) {
+      selectedSym = sym;
+      document.getElementById("activeSym").textContent = sym;
+      const res = await fetch(`/api/chart/${encodeURIComponent(sym)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      candleSeries.applyOptions({ priceFormat: { type: "price", precision: data.digits, minMove: Math.pow(10, -data.digits) } });
+      candleSeries.setData(data.candles);
+      ghostSeries.applyOptions({ priceFormat: { type: "price", precision: data.digits, minMove: Math.pow(10, -data.digits) } });
+      ghostSeries.setData([]);
+      ema9Series.setData(data.ema9);
+      ema21Series.setData(data.ema21);
+      ema84Series.setData(data.ema84);
+      donHiSeries.setData(data.don_hi);
+      donLoSeries.setData(data.don_lo);
+
+      clearPriceLines();
+      if (data.om_lines) {
+        data.om_lines.forEach(l => {
+          priceLines.push(candleSeries.createPriceLine({
+            price: l.price, color: l.color, lineWidth: 1, lineStyle: l.dashed ? 2 : 0,
+            axisLabelVisible: true, title: l.title
+          }));
+        });
+      }
+      if (data.plan_text) document.getElementById("omPlanText").textContent = data.plan_text;
+    }
+
+    function connectWS() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      ws.onopen = () => document.getElementById("wsDot").style.background = "#10b981";
+      ws.onclose = () => {
+        document.getElementById("wsDot").style.background = "#ef4444";
+        setTimeout(connectWS, 1500);
+      };
+      ws.onmessage = (evt) => {
+        const msg = JSON.parse(evt.data);
+        if (msg.account) {
+          document.getElementById("accLogin").textContent = msg.account.login;
+          document.getElementById("accBal").textContent = Number(msg.account.balance).toLocaleString() + " " + msg.account.currency;
+          document.getElementById("accEq").textContent = Number(msg.account.equity).toLocaleString() + " " + msg.account.currency;
+          document.getElementById("openCnt").textContent = `${msg.positions.length}/${msg.config.max_positions}`;
+          const mb = document.getElementById("modeBadge");
+          mb.textContent = msg.config.auto_trade_enabled ? "AUTO-TRADE ON" : "DRY-RUN";
+          mb.className = "badge " + (msg.config.auto_trade_enabled ? "up" : "neutral");
+        }
+        if (msg.market_watch) {
+          document.getElementById("pairCount").textContent = msg.market_watch.length;
+          const mw = document.getElementById("mwList");
+          mw.innerHTML = msg.market_watch.map(r => {
+            const cls = r.direction === "UP" ? "up" : (r.direction === "DOWN" ? "down" : "neutral");
+            const act = r.symbol === selectedSym ? "active" : "";
+            return `<div class="mw-row ${act}" onclick="loadChart('${r.symbol}')">
+              <b>${r.symbol}</b>
+              <span style="color:var(--text);text-align:right;">${r.bid}</span>
+              <span style="color:var(--muted);text-align:right;font-size:10px;">s:${r.spr}</span>
+              <span class="badge ${cls}" style="text-align:center;">${r.direction}</span>
+              <span style="text-align:right">${(r.conf*100).toFixed(0)}%</span>
+            </div>`;
+          }).join("");
+
+          const cur = msg.market_watch.find(x => x.symbol === selectedSym);
+          if (cur) {
+            document.getElementById("activePrice").textContent = `${cur.bid} / ${cur.ask} (spr ${cur.spr})`;
+            const ad = document.getElementById("activeDir");
+            ad.textContent = cur.direction;
+            ad.className = "badge " + (cur.direction === "UP" ? "up" : (cur.direction === "DOWN" ? "down" : "neutral"));
+            document.getElementById("activeProbs").textContent =
+              `P(UP)=${cur.prob_up.toFixed(3)} P(DN)=${cur.prob_dn.toFixed(3)} | LGB=${cur.prob_lgb.toFixed(2)} XGB=${cur.prob_xgb.toFixed(2)} DL=${cur.prob_dl.toFixed(2)}`;
+            if (cur.last_candle && candleSeries) {
+              candleSeries.update(cur.last_candle);
+            }
+            if (cur.ghost_candle && ghostSeries) {
+              const g = cur.ghost_candle;
+              const alpha = Math.min(0.85, Math.max(0.14, 0.14 + 0.72 * g.conf));
+              const wAlpha = Math.min(0.9, alpha + 0.1);
+              ghostSeries.applyOptions({
+                upColor: `rgba(16,185,129,${alpha.toFixed(2)})`,
+                downColor: `rgba(239,68,68,${alpha.toFixed(2)})`,
+                borderUpColor: `rgba(16,185,129,${wAlpha.toFixed(2)})`,
+                borderDownColor: `rgba(239,68,68,${wAlpha.toFixed(2)})`,
+                wickUpColor: `rgba(16,185,129,${wAlpha.toFixed(2)})`,
+                wickDownColor: `rgba(239,68,68,${wAlpha.toFixed(2)})`,
+              });
+              ghostSeries.setData([{ time: g.time, open: g.open, high: g.high, low: g.low, close: g.close }]);
+            }
+          }
+        }
+        if (msg.positions) {
+          document.getElementById("posBody").innerHTML = msg.positions.map(p => `
+            <tr>
+              <td>${p.ticket}</td><td><b>${p.symbol}</b></td>
+              <td><span class="badge ${p.type === 'BUY' ? 'up' : 'down'}">${p.type}</span></td>
+              <td>${p.volume}</td><td>${p.price_open}</td><td>${p.sl}</td><td>${p.tp}</td>
+              <td style="color:${p.profit >= 0 ? 'var(--green)' : 'var(--red)'}">${Number(p.profit).toLocaleString()}</td>
+            </tr>`).join("");
+        }
+        if (msg.events) {
+          document.getElementById("logBody").innerHTML = msg.events.map(e => {
+            let det = "";
+            const p = e.payload || {};
+            if (e.event === "skip_spread") det = `Spread ${p.spr} > med ${p.med}`;
+            else if (e.event === "entry") det = `${p.dir} ${p.lots} lot | SL=${p.sl} TP=${p.tp} (ret ${p.ret})`;
+            else if (e.event === "modify_sl") det = `#${p.ticket} SL -> ${p.new_sl} (ret ${p.ret})`;
+            else det = JSON.stringify(p);
+            const evCls = e.event === "entry" ? "up" : (e.event === "skip_spread" ? "neutral" : "");
+            return `<tr>
+              <td style="color:var(--muted)">${e.ts_utc.slice(11,19)}</td>
+              <td><span class="badge ${evCls}">${e.event}</span></td><td><b>${e.symbol}</b></td>
+              <td style="color:var(--muted)">${det}</td>
+            </tr>`;
+          }).join("");
+        }
+      };
+    }
+
+    async function openSettings() {
+      const res = await fetch("/api/config");
+      const cfg = await res.json();
+      document.getElementById("cfg_auto").checked = cfg.auto_trade_enabled;
+      document.getElementById("cfg_conf").value = cfg.min_confidence ?? Math.round((cfg.min_edge || 0.10) * 200);
+      document.getElementById("cfg_risk").value = cfg.risk_pct;
+      document.getElementById("cfg_maxlots").value = cfg.max_lots;
+      document.getElementById("cfg_maxpos").value = cfg.max_positions;
+      document.getElementById("cfg_spread").value = cfg.spread_mult;
+      document.getElementById("cfg_poll").value = cfg.tick_poll_ms;
+      document.getElementById("cfgModal").classList.add("open");
+    }
+    function closeSettings() { document.getElementById("cfgModal").classList.remove("open"); }
+    async function saveSettings() {
+      const payload = {
+        auto_trade_enabled: document.getElementById("cfg_auto").checked,
+        min_confidence: parseInt(document.getElementById("cfg_conf").value),
+        risk_pct: parseFloat(document.getElementById("cfg_risk").value),
+        max_lots: parseFloat(document.getElementById("cfg_maxlots").value),
+        max_positions: parseInt(document.getElementById("cfg_maxpos").value),
+        spread_mult: parseFloat(document.getElementById("cfg_spread").value),
+        tick_poll_ms: parseInt(document.getElementById("cfg_poll").value),
+      };
+      await fetch("/api/config", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+      });
+      closeSettings();
+    }
+
+    initChart();
+    loadChart(selectedSym);
+    connectWS();
+  </script>
+</body>
+</html>
