@@ -15,6 +15,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "risk_pct": 0.25,
     "max_lots": 0.20,
     "max_positions": 5,
+    "max_per_symbol": 1,
     "spread_mult": 1.25,
     "tick_poll_ms": 500,
     "auto_trade_enabled": True,
@@ -84,7 +85,7 @@ class DashboardStore:
             for k, v in updates.items():
                 if k not in DEFAULT_CONFIG:
                     continue
-                if k in ("max_positions", "tick_poll_ms", "min_confidence"):
+                if k in ("max_positions", "max_per_symbol", "tick_poll_ms", "min_confidence"):
                     new_cfg[k] = int(v)
                     if k == "min_confidence":
                         new_cfg["min_edge"] = round(int(v) / 200.0, 4)

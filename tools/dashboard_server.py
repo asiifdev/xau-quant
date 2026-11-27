@@ -162,14 +162,14 @@ def _tick_worker() -> None:
             positions = mt5.positions_get() or ()
 
         rev_map = {bsym: sym for sym, bsym in STATE.sym_map.items()}
-        owned_syms: set[str] = set()
+        owned_counts: dict[str, int] = {}
         pos_list: list[dict[str, Any]] = []
 
         # Per-tick Model 2 Break-Even & Trailing Stop management
         for pos in positions:
             if pos.magic != MAGIC:
                 continue
-            owned_syms.add(pos.symbol)
+            owned_counts[pos.symbol] = owned_counts.get(pos.symbol, 0) + 1
             pos_list.append(
                 {
                     "ticket": pos.ticket,
@@ -320,6 +320,7 @@ def _tick_worker() -> None:
         mw_rows.sort(key=lambda r: (r["market_open"], r["conf"]), reverse=True)
 
         # Auto-trade entries on closed bar signals (only OPEN markets)
+        max_per_sym = int(cfg.get("max_per_symbol", 1))
         if cfg["auto_trade_enabled"] and len(pos_list) < int(cfg["max_positions"]):
             for r in mw_rows:
                 if len(pos_list) >= int(cfg["max_positions"]):
@@ -328,7 +329,11 @@ def _tick_worker() -> None:
                     continue
                 sym = r["symbol"]
                 bsym = r["broker_symbol"]
-                if r["direction"] == "NEUTRAL" or bsym in owned_syms or sym not in STATE.bars_cache:
+                if (
+                    r["direction"] == "NEUTRAL"
+                    or owned_counts.get(bsym, 0) >= max_per_sym
+                    or sym not in STATE.bars_cache
+                ):
                     continue
                 dfc = STATE.bars_cache[sym].iloc[:-1]
                 bar_ts = dfc["dt"].iloc[-1]
@@ -418,7 +423,23 @@ def _tick_worker() -> None:
                     },
                 )
                 if res.retcode == 10009:
-                    owned_syms.add(bsym)
+                    owned_counts[bsym] = owned_counts.get(bsym, 0) + 1
+
+        floating_pnl = sum(float(p["profit"]) for p in pos_list)
+        realized_pnl = 0.0
+        try:
+            now_sec = int(time.time())
+            with STATE.mt5_lock:
+                deals = mt5.history_deals_get(now_sec - 7 * 86400, now_sec + 86400) or ()
+            for d in deals:
+                if getattr(d, "magic", 0) == MAGIC and getattr(d, "entry", 0) == 1:
+                    realized_pnl += (
+                        float(getattr(d, "profit", 0.0) or 0.0)
+                        + float(getattr(d, "swap", 0.0) or 0.0)
+                        + float(getattr(d, "commission", 0.0) or 0.0)
+                    )
+        except Exception:
+            pass
 
         with STATE.lock:
             STATE.snapshot = {
@@ -426,6 +447,8 @@ def _tick_worker() -> None:
                     "login": acc.login if acc else 0,
                     "balance": acc.balance if acc else 0.0,
                     "equity": acc.equity if acc else 0.0,
+                    "floating_pnl": round(floating_pnl, 2),
+                    "realized_pnl": round(realized_pnl, 2),
                     "currency": acc.currency if acc else "IDR",
                 },
                 "config": cfg,
