@@ -160,7 +160,15 @@
     .box-body { flex: 1; overflow-y: auto; padding: 4px 10px; }
     table { width: 100%; border-collapse: collapse; font-size: 11px; }
     th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #1a2232; }
-    th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+    th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); cursor: pointer; user-select: none; }
+    th:hover { color: #fff; }
+    .mw-head {
+      display: grid; grid-template-columns: 72px 86px 46px 64px 44px;
+      padding: 5px 10px; border-bottom: 1px solid var(--border); gap: 4px;
+      font-size: 10px; color: var(--muted); font-weight: 700; background: #0e1420;
+    }
+    .mw-head span { cursor: pointer; user-select: none; }
+    .mw-head span:hover { color: #fff; }
 
     .modal-backdrop {
       display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.65);
@@ -214,6 +222,13 @@
           <button class="tab-btn" onclick="setFilter('FOREX', this)">FOREX</button>
         </div>
       </div>
+      <div class="mw-head">
+        <span onclick="sortMW('symbol')">Pair</span>
+        <span onclick="sortMW('bid')" style="text-align:right;">Bid</span>
+        <span onclick="sortMW('spr')" style="text-align:right;">Spr</span>
+        <span onclick="sortMW('direction')" style="text-align:center;">Sig</span>
+        <span onclick="sortMW('conf')" style="text-align:right;">Conf</span>
+      </div>
       <div class="mw-list" id="mwList"></div>
     </aside>
 
@@ -244,7 +259,16 @@
         <div class="box-body">
           <table>
             <thead>
-              <tr><th>Ticket</th><th>Symbol</th><th>Type</th><th>Lots</th><th>Open</th><th>SL</th><th>TP</th><th>Profit</th></tr>
+              <tr>
+                <th onclick="sortPos('ticket')">Ticket</th>
+                <th onclick="sortPos('symbol')">Symbol</th>
+                <th onclick="sortPos('type')">Type</th>
+                <th onclick="sortPos('volume')">Lots</th>
+                <th onclick="sortPos('price_open')">Open</th>
+                <th onclick="sortPos('sl')">SL</th>
+                <th onclick="sortPos('tp')">TP</th>
+                <th onclick="sortPos('profit')">Profit</th>
+              </tr>
             </thead>
             <tbody id="posBody"></tbody>
           </table>
@@ -255,7 +279,12 @@
         <div class="box-body">
           <table>
             <thead>
-              <tr><th>Time</th><th>Event</th><th>Symbol</th><th>Detail</th></tr>
+              <tr>
+                <th onclick="sortLog('ts_utc')">Time</th>
+                <th onclick="sortLog('event')">Event</th>
+                <th onclick="sortLog('symbol')">Symbol</th>
+                <th onclick="sortLog('detail')">Detail</th>
+              </tr>
             </thead>
             <tbody id="logBody"></tbody>
           </table>
@@ -289,6 +318,11 @@
     let selectedSym = localStorage.getItem("mbl_selected_sym") || "";
     let mwFilter = "ALL";
     let latestMW = [];
+    let latestPositions = [];
+    let latestEvents = [];
+    let mwSort = { key: null, asc: true };
+    let posSort = { key: "profit", asc: false };
+    let logSort = { key: "ts_utc", asc: false };
     const prevPrices = {};
     const priceFlash = {};
     const prevPositions = {};
@@ -368,15 +402,41 @@
       renderMW();
     }
 
+    function cmpVals(a, b, asc) {
+      if (typeof a === "number" && typeof b === "number") return asc ? a - b : b - a;
+      return asc ? String(a).localeCompare(String(b)) : String(b).localeCompare(String(a));
+    }
+
+    function sortMW(key) {
+      if (mwSort.key === key) mwSort.asc = !mwSort.asc;
+      else { mwSort.key = key; mwSort.asc = key === "symbol" || key === "direction"; }
+      renderMW();
+    }
+
+    function sortPos(key) {
+      if (posSort.key === key) posSort.asc = !posSort.asc;
+      else { posSort.key = key; posSort.asc = key === "symbol" || key === "type"; }
+      renderPositions();
+    }
+
+    function sortLog(key) {
+      if (logSort.key === key) logSort.asc = !logSort.asc;
+      else { logSort.key = key; logSort.asc = false; }
+      renderLogs();
+    }
+
     function renderMW() {
       const q = (document.getElementById("mwSearch").value || "").trim().toUpperCase();
-      const filtered = latestMW.filter(r => {
+      let filtered = latestMW.filter(r => {
         if (mwFilter === "OPEN" && !r.market_open) return false;
         if (mwFilter === "CRYPTO" && r.category !== "CRYPTO") return false;
         if (mwFilter === "FOREX" && r.category !== "FOREX") return false;
         if (q && !r.symbol.toUpperCase().includes(q) && !r.broker_symbol.toUpperCase().includes(q)) return false;
         return true;
       });
+      if (mwSort.key) {
+        filtered = [...filtered].sort((a, b) => cmpVals(a[mwSort.key], b[mwSort.key], mwSort.asc));
+      }
       document.getElementById("pairCount").textContent = `${filtered.length}/${latestMW.length}`;
       const mw = document.getElementById("mwList");
       mw.innerHTML = filtered.map(r => {
@@ -475,49 +535,65 @@
           }
         }
         if (msg.positions) {
-          const nowMs = Date.now();
-          document.getElementById("posBody").innerHTML = msg.positions.map(p => {
-            const prev = prevPositions[p.ticket];
-            if (prev) {
-              if (p.sl !== prev.sl) posFlash[p.ticket + "_sl"] = { cls: "px-sl-chg", until: nowMs + 2500 };
-              if (p.tp !== prev.tp) posFlash[p.ticket + "_tp"] = { cls: "px-tp-chg", until: nowMs + 2500 };
-              if (p.profit !== prev.profit) posFlash[p.ticket + "_pnl"] = { cls: p.profit > prev.profit ? "px-up" : "px-dn", until: nowMs + 700 };
-            }
-            ["sl", "tp", "pnl"].forEach(k => {
-              const key = p.ticket + "_" + k;
-              if (posFlash[key] && posFlash[key].until < nowMs) delete posFlash[key];
-            });
-            prevPositions[p.ticket] = { sl: p.sl, tp: p.tp, profit: p.profit };
-            const slCls = posFlash[p.ticket + "_sl"] ? posFlash[p.ticket + "_sl"].cls : "";
-            const tpCls = posFlash[p.ticket + "_tp"] ? posFlash[p.ticket + "_tp"].cls : "";
-            const pnlCls = posFlash[p.ticket + "_pnl"] ? posFlash[p.ticket + "_pnl"].cls : "";
-            return `<tr>
-              <td>${p.ticket}</td><td><b>${p.symbol}</b></td>
-              <td><span class="badge ${p.type === 'BUY' ? 'up' : 'down'}">${p.type}</span></td>
-              <td>${p.volume}</td><td>${p.price_open}</td>
-              <td><span class="px-cell ${slCls}">${p.sl}</span></td>
-              <td><span class="px-cell ${tpCls}">${p.tp}</span></td>
-              <td><span class="px-cell ${pnlCls}" style="color:${p.profit >= 0 ? 'var(--green)' : 'var(--red)'}">${Number(p.profit).toLocaleString()}</span></td>
-            </tr>`;
-          }).join("");
+          latestPositions = msg.positions;
+          renderPositions();
         }
         if (msg.events) {
-          document.getElementById("logBody").innerHTML = msg.events.map(e => {
-            let det = "";
-            const p = e.payload || {};
-            if (e.event === "skip_spread") det = `Spread ${p.spr} > med ${p.med}`;
-            else if (e.event === "entry") det = `${p.dir} ${p.lots} lot | SL=${p.sl} TP=${p.tp} (ret ${p.ret})`;
-            else if (e.event === "modify_sl") det = `#${p.ticket} SL -> ${p.new_sl} (ret ${p.ret})`;
-            else det = JSON.stringify(p);
-            const evCls = e.event === "entry" ? "up" : (e.event === "skip_spread" ? "neutral" : "");
-            return `<tr>
-              <td style="color:var(--muted)">${e.ts_utc.slice(11,19)}</td>
-              <td><span class="badge ${evCls}">${e.event}</span></td><td><b>${e.symbol}</b></td>
-              <td style="color:var(--muted)">${det}</td>
-            </tr>`;
-          }).join("");
+          latestEvents = msg.events;
+          renderLogs();
         }
       };
+    }
+
+    function renderPositions() {
+      const nowMs = Date.now();
+      const rows = [...latestPositions].sort((a, b) => cmpVals(a[posSort.key], b[posSort.key], posSort.asc));
+      document.getElementById("posBody").innerHTML = rows.map(p => {
+        const prev = prevPositions[p.ticket];
+        if (prev) {
+          if (p.sl !== prev.sl) posFlash[p.ticket + "_sl"] = { cls: "px-sl-chg", until: nowMs + 2500 };
+          if (p.tp !== prev.tp) posFlash[p.ticket + "_tp"] = { cls: "px-tp-chg", until: nowMs + 2500 };
+          if (p.profit < prev.profit) posFlash[p.ticket + "_pnl"] = { cls: "px-dn", until: nowMs + 700 };
+          else if (p.profit > prev.profit && p.profit >= 0) posFlash[p.ticket + "_pnl"] = { cls: "px-up", until: nowMs + 700 };
+        }
+        ["sl", "tp", "pnl"].forEach(k => {
+          const key = p.ticket + "_" + k;
+          if (posFlash[key] && posFlash[key].until < nowMs) delete posFlash[key];
+        });
+        prevPositions[p.ticket] = { sl: p.sl, tp: p.tp, profit: p.profit };
+        const slCls = posFlash[p.ticket + "_sl"] ? posFlash[p.ticket + "_sl"].cls : "";
+        const tpCls = posFlash[p.ticket + "_tp"] ? posFlash[p.ticket + "_tp"].cls : "";
+        const pnlCls = posFlash[p.ticket + "_pnl"] ? posFlash[p.ticket + "_pnl"].cls : "";
+        return `<tr>
+          <td>${p.ticket}</td><td><b>${p.symbol}</b></td>
+          <td><span class="badge ${p.type === 'BUY' ? 'up' : 'down'}">${p.type}</span></td>
+          <td>${p.volume}</td><td>${p.price_open}</td>
+          <td><span class="px-cell ${slCls}">${p.sl}</span></td>
+          <td><span class="px-cell ${tpCls}">${p.tp}</span></td>
+          <td><span class="px-cell ${pnlCls}" style="color:${p.profit >= 0 ? 'var(--green)' : 'var(--red)'}">${Number(p.profit).toLocaleString()}</span></td>
+        </tr>`;
+      }).join("");
+    }
+
+    function renderLogs() {
+      const formatted = latestEvents.map(e => {
+        let det = "";
+        const p = e.payload || {};
+        if (e.event === "skip_spread") det = `Spread ${p.spr} > med ${p.med}`;
+        else if (e.event === "entry") det = `${p.dir} ${p.lots} lot | SL=${p.sl} TP=${p.tp} (ret ${p.ret})`;
+        else if (e.event === "modify_sl") det = `#${p.ticket} SL -> ${p.new_sl} (ret ${p.ret})`;
+        else det = JSON.stringify(p);
+        return { ...e, detail: det };
+      });
+      formatted.sort((a, b) => cmpVals(a[logSort.key], b[logSort.key], logSort.asc));
+      document.getElementById("logBody").innerHTML = formatted.map(e => {
+        const evCls = e.event === "entry" ? "up" : (e.event === "skip_spread" ? "neutral" : "");
+        return `<tr>
+          <td style="color:var(--muted)">${e.ts_utc.slice(11,19)}</td>
+          <td><span class="badge ${evCls}">${e.event}</span></td><td><b>${e.symbol}</b></td>
+          <td style="color:var(--muted)">${e.detail}</td>
+        </tr>`;
+      }).join("");
     }
 
     async function openSettings() {

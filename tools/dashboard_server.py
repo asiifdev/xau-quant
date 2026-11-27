@@ -561,42 +561,94 @@ def get_chart(symbol: str) -> dict[str, Any]:
 
     om_lines = []
     plan_text = "OM: -"
-    plan = STATE.plans_cache.get(symbol)
-    if plan is not None:
-        h, low_s = df["high"], df["low"]
-        pc = df["close"].shift(1)
-        tr = pd.concat([h - low_s, (h - pc).abs(), (low_s - pc).abs()], axis=1).max(axis=1)
-        atr = float(tr.rolling(14, min_periods=14).mean().iloc[-1])
-        px = float(df["close"].iloc[-1])
-        pred = STATE.preds_cache.get(symbol)
-        is_buy = (pred.direction == "UP") if pred else True
-        sl_px = px - plan.sl_atr_mult * atr if is_buy else px + plan.sl_atr_mult * atr
-        tp_px = px + plan.tp_atr_mult * atr if is_buy else px - plan.tp_atr_mult * atr
-        be_px = px + plan.be_trigger_atr * atr if is_buy else px - plan.be_trigger_atr * atr
-        om_lines = [
+    h, low_s = df["high"], df["low"]
+    pc = df["close"].shift(1)
+    tr = pd.concat([h - low_s, (h - pc).abs(), (low_s - pc).abs()], axis=1).max(axis=1)
+    atr = float(tr.rolling(14, min_periods=14).mean().iloc[-1])
+
+    with STATE.mt5_lock:
+        sym_positions = [
+            p for p in (mt5.positions_get(bsym) or ()) if getattr(p, "magic", 0) == MAGIC
+        ]
+
+    if sym_positions:
+        pos0 = sym_positions[0]
+        is_buy = pos0.type == mt5.POSITION_TYPE_BUY
+        pos_plan = STATE.active_plans.get(pos0.ticket) or STATE.plans_cache.get(symbol)
+        be_trig = pos_plan.be_trigger_atr if pos_plan else 1.5
+        be_px = pos0.price_open + be_trig * atr if is_buy else pos0.price_open - be_trig * atr
+        om_lines.append(
             {
-                "price": round(sl_px, digits),
-                "color": "#ef4444",
-                "dashed": False,
-                "title": f"Model2 SL ({plan.sl_atr_mult}x)",
-            },
-            {
-                "price": round(tp_px, digits),
-                "color": "#10b981",
-                "dashed": False,
-                "title": f"Model2 TP ({plan.tp_atr_mult}x)",
-            },
+                "price": round(pos0.price_open, digits),
+                "color": "#38bdf8",
+                "dashed": True,
+                "title": f"Pos Entry ({'BUY' if is_buy else 'SELL'})",
+            }
+        )
+        if pos0.sl > 0:
+            om_lines.append(
+                {
+                    "price": round(pos0.sl, digits),
+                    "color": "#ef4444",
+                    "dashed": False,
+                    "title": "Pos SL",
+                }
+            )
+        if pos0.tp > 0:
+            om_lines.append(
+                {
+                    "price": round(pos0.tp, digits),
+                    "color": "#10b981",
+                    "dashed": False,
+                    "title": "Pos TP",
+                }
+            )
+        om_lines.append(
             {
                 "price": round(be_px, digits),
                 "color": "#f59e0b",
                 "dashed": True,
-                "title": f"BE Trigger ({plan.be_trigger_atr}x)",
-            },
-        ]
-        plan_text = (
-            f"OM: SL={plan.sl_atr_mult}x TP={plan.tp_atr_mult}x "
-            f"BE@{plan.be_trigger_atr}x Trail={plan.trail_atr_mult}x"
+                "title": f"BE Trigger ({be_trig}x)",
+            }
         )
+        if pos_plan:
+            plan_text = (
+                f"OM: SL={pos_plan.sl_atr_mult}x TP={pos_plan.tp_atr_mult}x "
+                f"BE@{pos_plan.be_trigger_atr}x Trail={pos_plan.trail_atr_mult}x"
+            )
+    else:
+        plan = STATE.plans_cache.get(symbol)
+        if plan is not None and np.isfinite(atr) and atr > 0:
+            px = float(df["close"].iloc[-1])
+            pred = STATE.preds_cache.get(symbol)
+            is_buy = (pred.prob_up >= 0.5) if pred else True
+            sl_px = px - plan.sl_atr_mult * atr if is_buy else px + plan.sl_atr_mult * atr
+            tp_px = px + plan.tp_atr_mult * atr if is_buy else px - plan.tp_atr_mult * atr
+            be_px = px + plan.be_trigger_atr * atr if is_buy else px - plan.be_trigger_atr * atr
+            om_lines = [
+                {
+                    "price": round(sl_px, digits),
+                    "color": "#ef4444",
+                    "dashed": False,
+                    "title": f"Model2 SL ({plan.sl_atr_mult}x)",
+                },
+                {
+                    "price": round(tp_px, digits),
+                    "color": "#10b981",
+                    "dashed": False,
+                    "title": f"Model2 TP ({plan.tp_atr_mult}x)",
+                },
+                {
+                    "price": round(be_px, digits),
+                    "color": "#f59e0b",
+                    "dashed": True,
+                    "title": f"BE Trigger ({plan.be_trigger_atr}x)",
+                },
+            ]
+            plan_text = (
+                f"OM: SL={plan.sl_atr_mult}x TP={plan.tp_atr_mult}x "
+                f"BE@{plan.be_trigger_atr}x Trail={plan.trail_atr_mult}x"
+            )
 
     return {
         "symbol": symbol,
