@@ -1,19 +1,15 @@
 #!/usr/bin/env python3
 """
-Integrated Live Next-Candle Engine + mt5-mac Runner (XAUUSD, #BTCUSD, & All Forex).
+Dual-Model Auto-Trade + Order Management Runner via mt5-mac (Demo-Only).
 
-Default:
+Separated ML/DL Architecture:
+  - Model 1 (Entry): `NextCandleEngine` (LightGBM + XGBoost + PyTorch TCN-BiGRU)
+      -> predicts next-candle direction & confidence.
+  - Model 2 (Order Management): `OrderManagementEngine` (LightGBM + PyTorch Residual MLP)
+      -> predicts forward MAE/MFE to set dynamic SL, TP, Break-Even, and Trailing Stop.
+
+Run:
   .venv/bin/python tools/live_next_candle_mt5.py
-
-What it does:
-  1. Auto-patches `mt5-mac` Wine path (`wine` vs `wine64`) and connects to MT5.
-  2. Discovers XAUUSD, #BTCUSD, and all 28 G8 Major/Cross Forex pairs from MT5
-     (use `--include-exotics` for all 60 broker Forex pairs).
-  3. Loads cached NextCandleEngine models from `models/next_candle_live/`, or
-     auto-trains from `data/*_M1.csv` / live `mt5.copy_rates_from_pos(..., 30000)`
-     and caches them.
-  4. Polls every 10s, prints live next-candle predictions sorted by confidence.
-  5. Hard-locked to DEMO accounts; dry-run monitor only.
 """
 
 from __future__ import annotations
@@ -26,6 +22,8 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 
 import argparse
+import json
+import math
 import pickle
 import time
 from pathlib import Path
@@ -44,11 +42,20 @@ from market_behavior_lab.next_candle import (
     build_next_candle_features,
     get_device,
 )
+from market_behavior_lab.order_management import (
+    ExcursionMLP,
+    OrderManagementEngine,
+    OrderPlan,
+    compute_trailing_sl,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
-CACHE_DIR = ROOT / "models" / "next_candle_live"
+ENTRY_CACHE_DIR = ROOT / "models" / "next_candle_live"
+OM_CACHE_DIR = ROOT / "models" / "order_mgmt_live"
+TRADE_LOG_PATH = DATA_DIR / "mt5_mac_autotrade.jsonl"
 
+MAGIC = 99005
 G8_CURRENCIES = {"EUR", "GBP", "USD", "JPY", "CHF", "CAD", "AUD", "NZD"}
 
 TF_MAP = {
@@ -75,7 +82,6 @@ def resolve_symbol(candidates: list[str]) -> str | None:
 
 
 def discover_universe(include_exotics: bool = False) -> dict[str, str]:
-    """Return {canonical_name: broker_symbol} for XAUUSD, BTCUSD, and Forex."""
     sym_map: dict[str, str] = {}
     xau = resolve_symbol(["XAUUSD", "XAUUSDm", "GOLD"])
     if xau:
@@ -135,16 +141,37 @@ def _load_csv_tf(symbol: str, rule: str | None) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
-def load_or_train_engine(
+def _load_training_pair(
+    symbol: str,
+    broker_sym: str,
+    other_sym: str,
+    other_broker_sym: str,
+    tf_name: str,
+) -> tuple[pd.DataFrame, pd.DataFrame, float]:
+    mt5_tf, rule = TF_MAP[tf_name]
+    if (DATA_DIR / f"{symbol}_M1.csv").exists() and (DATA_DIR / f"{other_sym}_M1.csv").exists():
+        df = _load_csv_tf(symbol, rule)
+        other_df = _load_csv_tf(other_sym, rule)
+        spec_df = pd.read_csv(DATA_DIR / f"{symbol}_spec.csv")
+        point = float(dict(zip(spec_df["key"], spec_df["value"], strict=False))["point"])
+    else:
+        df = fetch_mt5_df(broker_sym, mt5_tf, n_bars=30_000)
+        other_df = fetch_mt5_df(other_broker_sym, mt5_tf, n_bars=30_000)
+        info = mt5.symbol_info(broker_sym)
+        point = float(info.point) if info else 0.00001
+    return df, other_df, point
+
+
+def load_or_train_entry(
     symbol: str,
     broker_sym: str,
     other_sym: str,
     other_broker_sym: str,
     tf_name: str,
 ) -> NextCandleEngine:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    meta_path = CACHE_DIR / f"{symbol}_{tf_name}_meta.pkl"
-    dl_path = CACHE_DIR / f"{symbol}_{tf_name}_dl.pt"
+    ENTRY_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    meta_path = ENTRY_CACHE_DIR / f"{symbol}_{tf_name}_meta.pkl"
+    dl_path = ENTRY_CACHE_DIR / f"{symbol}_{tf_name}_dl.pt"
     device = get_device()
 
     if meta_path.exists() and dl_path.exists():
@@ -161,20 +188,10 @@ def load_or_train_engine(
         eng.dl_model = model
         return eng
 
-    print(f"[train] Building {symbol} ({broker_sym}) {tf_name} on {device}...")
-    mt5_tf, rule = TF_MAP[tf_name]
-
-    if (DATA_DIR / f"{symbol}_M1.csv").exists() and (DATA_DIR / f"{other_sym}_M1.csv").exists():
-        df = _load_csv_tf(symbol, rule)
-        other_df = _load_csv_tf(other_sym, rule)
-        spec_df = pd.read_csv(DATA_DIR / f"{symbol}_spec.csv")
-        point = float(dict(zip(spec_df["key"], spec_df["value"], strict=False))["point"])
-    else:
-        df = fetch_mt5_df(broker_sym, mt5_tf, n_bars=30_000)
-        other_df = fetch_mt5_df(other_broker_sym, mt5_tf, n_bars=30_000)
-        info = mt5.symbol_info(broker_sym)
-        point = float(info.point) if info else 0.00001
-
+    print(f"[entry] Training {symbol} ({broker_sym}) {tf_name} on {device}...")
+    df, other_df, point = _load_training_pair(
+        symbol, broker_sym, other_sym, other_broker_sym, tf_name
+    )
     feat_df, feat_cols = build_next_candle_features(df, other_df, point, symbol)
     raw_arr = feat_df[feat_cols].to_numpy(dtype=np.float32)
     X_clean = np.nan_to_num(raw_arr, nan=0.0, posinf=0.0, neginf=0.0)
@@ -191,7 +208,7 @@ def load_or_train_engine(
 
     eng = NextCandleEngine(seq_len=48, device=device)
     metrics = eng.fit(X_clean, y_up, tr_idx, va_idx, feat_cols, epochs=8, batch_size=1024)
-    print(f"[train] {symbol} {tf_name} val_auc_ens={metrics['val_auc_ens']:.4f}")
+    print(f"[entry] {symbol} {tf_name} val_auc_ens={metrics['val_auc_ens']:.4f}")
 
     with meta_path.open("wb") as fh:
         pickle.dump(
@@ -209,12 +226,205 @@ def load_or_train_engine(
     return eng
 
 
-def run_once(
-    engines: dict[str, NextCandleEngine],
+def load_or_train_om(
+    symbol: str,
+    broker_sym: str,
+    other_sym: str,
+    other_broker_sym: str,
+    tf_name: str,
+) -> OrderManagementEngine:
+    OM_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    meta_path = OM_CACHE_DIR / f"{symbol}_{tf_name}_om.pkl"
+    dl_l_path = OM_CACHE_DIR / f"{symbol}_{tf_name}_om_l.pt"
+    dl_s_path = OM_CACHE_DIR / f"{symbol}_{tf_name}_om_s.pt"
+    device = get_device()
+
+    if meta_path.exists() and dl_l_path.exists() and dl_s_path.exists():
+        with meta_path.open("rb") as fh:
+            meta = pickle.load(fh)
+        om = OrderManagementEngine(device=device)
+        om.scaler = meta["scaler"]
+        om.lgb_mae_l = meta["lgb_mae_l"]
+        om.lgb_mfe_l = meta["lgb_mfe_l"]
+        om.lgb_mae_s = meta["lgb_mae_s"]
+        om.lgb_mfe_s = meta["lgb_mfe_s"]
+        om.feature_cols = meta["feature_cols"]
+        n_f = len(om.feature_cols)
+        dl_l = ExcursionMLP(n_f, hidden=128, dropout=0.2).to(device)
+        dl_l.load_state_dict(torch.load(dl_l_path, map_location=device, weights_only=True))
+        dl_l.eval()
+        dl_s = ExcursionMLP(n_f, hidden=128, dropout=0.2).to(device)
+        dl_s.load_state_dict(torch.load(dl_s_path, map_location=device, weights_only=True))
+        dl_s.eval()
+        om.dl_long = dl_l
+        om.dl_short = dl_s
+        return om
+
+    print(f"[order-mgmt] Training {symbol} ({broker_sym}) {tf_name} on {device}...")
+    df, other_df, point = _load_training_pair(
+        symbol, broker_sym, other_sym, other_broker_sym, tf_name
+    )
+    om = OrderManagementEngine(device=device)
+    om.fit(df, other_df, point=point, symbol=symbol, horizon=16, epochs=10)
+
+    with meta_path.open("wb") as fh:
+        pickle.dump(
+            {
+                "scaler": om.scaler,
+                "lgb_mae_l": om.lgb_mae_l,
+                "lgb_mfe_l": om.lgb_mfe_l,
+                "lgb_mae_s": om.lgb_mae_s,
+                "lgb_mfe_s": om.lgb_mfe_s,
+                "feature_cols": om.feature_cols,
+            },
+            fh,
+        )
+    assert om.dl_long is not None and om.dl_short is not None
+    torch.save(om.dl_long.state_dict(), dl_l_path)
+    torch.save(om.dl_short.state_dict(), dl_s_path)
+    return om
+
+
+def normalize_price(price: float, digits: int, tick_size: float) -> float:
+    if tick_size > 0:
+        return round(round(price / tick_size) * tick_size, digits)
+    return round(price, digits)
+
+
+def calc_safe_lots(
+    broker_sym: str,
+    sl_dist: float,
+    risk_pct: float,
+    max_lots: float,
+) -> float:
+    acc = mt5.account_info()
+    info = mt5.symbol_info(broker_sym)
+    if acc is None or info is None:
+        return 0.01
+    vmin = info.volume_min if info.volume_min > 0 else 0.01
+    vmax = min(info.volume_max if info.volume_max > 0 else max_lots, max_lots)
+    step = info.volume_step if info.volume_step > 0 else 0.01
+    tick_val = info.trade_tick_value
+    tick_size = info.trade_tick_size
+    if acc.equity <= 0 or sl_dist <= 0 or tick_val <= 0 or tick_size <= 0:
+        return vmin
+
+    # Guard against unconverted IDR tick_value
+    if acc.currency == "IDR" and tick_val < 1.0:
+        return vmin
+
+    ticks = sl_dist / tick_size
+    loss_1lot = ticks * tick_val
+    if loss_1lot <= 0:
+        return vmin
+    raw_lots = (acc.equity * (risk_pct / 100.0)) / loss_1lot
+    lots = math.floor(raw_lots / step) * step
+    return round(max(vmin, min(vmax, lots)), 2)
+
+
+def log_trade_event(event: dict) -> None:
+    TRADE_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with TRADE_LOG_PATH.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(event) + "\n")
+
+
+def manage_open_positions(
+    dfs: dict[str, pd.DataFrame],
+    sym_map: dict[str, str],
+    active_plans: dict[int, OrderPlan],
+    om_engines: dict[str, OrderManagementEngine],
+    ref_map: dict[str, str],
+) -> tuple[int, set[str]]:
+    """Run Model 2 (BE + Trailing Stop) on all MAGIC=99005 open positions."""
+    positions = mt5.positions_get() or ()
+    rev_map = {bsym: sym for sym, bsym in sym_map.items()}
+    owned_syms: set[str] = set()
+    owned_count = 0
+
+    for pos in positions:
+        if pos.magic != MAGIC:
+            continue
+        owned_count += 1
+        owned_syms.add(pos.symbol)
+        sym = rev_map.get(pos.symbol)
+        if sym is None or sym not in dfs or ref_map[sym] not in dfs:
+            continue
+
+        info = mt5.symbol_info(pos.symbol)
+        tick = mt5.symbol_info_tick(pos.symbol)
+        if info is None or tick is None:
+            continue
+
+        is_buy = pos.type == mt5.POSITION_TYPE_BUY
+        direction = "UP" if is_buy else "DOWN"
+        plan = active_plans.get(pos.ticket)
+        if plan is None:
+            plan = om_engines[sym].predict_plan(
+                dfs[sym].iloc[:-1],
+                dfs[ref_map[sym]].iloc[:-1],
+                symbol=sym,
+                point=float(info.point),
+                direction=direction,
+            )
+            active_plans[pos.ticket] = plan
+
+        df_closed = dfs[sym].iloc[:-1]
+        h = df_closed["high"]
+        low_s = df_closed["low"]
+        prev_c = df_closed["close"].shift(1)
+        tr = pd.concat([h - low_s, (h - prev_c).abs(), (low_s - prev_c).abs()], axis=1).max(axis=1)
+        atr = float(tr.rolling(14, min_periods=14).mean().iloc[-1])
+
+        new_sl = compute_trailing_sl(
+            is_buy=is_buy,
+            entry_price=pos.price_open,
+            cur_sl=pos.sl,
+            bid=tick.bid,
+            ask=tick.ask,
+            atr=atr,
+            plan=plan,
+            point=float(info.point),
+        )
+        if new_sl is not None:
+            norm_sl = normalize_price(new_sl, info.digits, info.trade_tick_size)
+            req = {
+                "action": mt5.TRADE_ACTION_SLTP,
+                "position": pos.ticket,
+                "symbol": pos.symbol,
+                "sl": norm_sl,
+                "tp": pos.tp,
+            }
+            res = mt5.order_send(req)
+            print(
+                f"  [OM-TRAIL] {pos.symbol} ticket={pos.ticket} SL {pos.sl:.5f} -> {norm_sl:.5f} "
+                f"ret={res.retcode}"
+            )
+            log_trade_event(
+                {
+                    "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "event": "modify_sl",
+                    "symbol": pos.symbol,
+                    "ticket": pos.ticket,
+                    "new_sl": norm_sl,
+                    "retcode": res.retcode,
+                }
+            )
+    return owned_count, owned_syms
+
+
+def cycle_once(
+    entry_engines: dict[str, NextCandleEngine],
+    om_engines: dict[str, OrderManagementEngine],
     sym_map: dict[str, str],
     ref_map: dict[str, str],
+    last_bar_traded: dict[str, pd.Timestamp],
+    active_plans: dict[int, OrderPlan],
     tf_name: str,
     min_edge: float,
+    risk_pct: float,
+    max_lots: float,
+    max_positions: int,
+    dry_run: bool,
 ) -> None:
     mt5_tf = TF_MAP[tf_name][0]
     dfs: dict[str, pd.DataFrame] = {}
@@ -224,42 +434,139 @@ def run_once(
         except Exception:
             continue
 
+    owned_count, owned_syms = manage_open_positions(dfs, sym_map, active_plans, om_engines, ref_map)
+
     preds = []
-    for sym, eng in engines.items():
+    for sym, eng in entry_engines.items():
         other = ref_map[sym]
-        if sym not in dfs or other not in dfs:
+        if sym not in dfs or other not in dfs or len(dfs[sym]) < 450:
             continue
         bsym = sym_map[sym]
         info = mt5.symbol_info(bsym)
         if info is None:
             continue
+        df_closed = dfs[sym].iloc[:-1]
+        other_closed = dfs[other].iloc[:-1]
         p = eng.predict_latest(
-            dfs[sym].iloc[:-1],
-            dfs[other].iloc[:-1],
+            df_closed,
+            other_closed,
             symbol=sym,
             timeframe=tf_name,
             point=float(info.point),
             min_edge=min_edge,
         )
-        preds.append((bsym, p))
+        preds.append((bsym, df_closed, other_closed, info, p))
 
-    preds.sort(key=lambda item: item[1].confidence, reverse=True)
+    preds.sort(key=lambda item: item[4].confidence, reverse=True)
     ts = time.strftime("%H:%M:%S")
-    print(f"\n--- Live Next-Candle [{tf_name}] @ {ts} ({len(preds)} pairs) ---")
-    for bsym, p in preds:
+    print(f"\n--- Live Dual-Model [{tf_name}] @ {ts} | Open={owned_count}/{max_positions} ---")
+    for bsym, _, _, _, p in preds[:10]:
         print(
             f"  {p.symbol:7s} ({bsym:7s}) | dir={p.direction:7s} | "
-            f"P(UP)={p.prob_up:.3f} P(DN)={p.prob_down:.3f} conf={p.confidence:.3f} | "
-            f"LGB={p.prob_lgb:.3f} XGB={p.prob_xgb:.3f} DL={p.prob_dl:.3f}"
+            f"P(UP)={p.prob_up:.3f} P(DN)={p.prob_down:.3f} conf={p.confidence:.3f}"
         )
+
+    if dry_run or owned_count >= max_positions:
+        return
+
+    for bsym, df_closed, other_closed, info, p in preds:
+        if owned_count >= max_positions:
+            break
+        if p.direction == "NEUTRAL" or bsym in owned_syms:
+            continue
+        bar_ts = df_closed["dt"].iloc[-1]
+        if last_bar_traded.get(p.symbol) == bar_ts:
+            continue
+
+        # Spread gate check
+        med_spr = float(df_closed["spread"].iloc[-500:].median())
+        if med_spr > 0 and float(info.spread) > 1.25 * med_spr:
+            continue
+
+        tick = mt5.symbol_info_tick(bsym)
+        if tick is None:
+            continue
+
+        h = df_closed["high"]
+        low_s = df_closed["low"]
+        prev_c = df_closed["close"].shift(1)
+        tr = pd.concat([h - low_s, (h - prev_c).abs(), (low_s - prev_c).abs()], axis=1).max(axis=1)
+        atr = float(tr.rolling(14, min_periods=14).mean().iloc[-1])
+        if not np.isfinite(atr) or atr <= 0:
+            continue
+
+        # Model 2 determines SL, TP, BE, Trail independently from Model 1
+        plan = om_engines[p.symbol].predict_plan(
+            df_closed, other_closed, symbol=p.symbol, point=float(info.point), direction=p.direction
+        )
+        is_buy = p.direction == "UP"
+        entry_px = tick.ask if is_buy else tick.bid
+        sl_dist = plan.sl_atr_mult * atr
+        tp_dist = plan.tp_atr_mult * atr
+        sl_px = normalize_price(
+            entry_px - sl_dist if is_buy else entry_px + sl_dist,
+            info.digits,
+            info.trade_tick_size,
+        )
+        tp_px = normalize_price(
+            entry_px + tp_dist if is_buy else entry_px - tp_dist,
+            info.digits,
+            info.trade_tick_size,
+        )
+        lots = calc_safe_lots(bsym, sl_dist, risk_pct, max_lots)
+
+        req = {
+            "action": mt5.TRADE_ACTION_DEAL,
+            "symbol": bsym,
+            "volume": lots,
+            "type": mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL,
+            "price": entry_px,
+            "sl": sl_px,
+            "tp": tp_px,
+            "deviation": 30,
+            "magic": MAGIC,
+            "comment": f"MBL_NC_{tf_name}",
+            "type_time": mt5.ORDER_TIME_GTC,
+            "type_filling": mt5.ORDER_FILLING_IOC,
+        }
+        res = mt5.order_send(req)
+        last_bar_traded[p.symbol] = bar_ts
+        print(
+            f"  [ENTRY] {bsym} {'BUY' if is_buy else 'SELL'} {lots:.2f} @ {entry_px:.5f} | "
+            f"SL={sl_px:.5f} ({plan.sl_atr_mult}x) TP={tp_px:.5f} ({plan.tp_atr_mult}x) "
+            f"BE@{plan.be_trigger_atr}x Trail={plan.trail_atr_mult}x | ret={res.retcode}"
+        )
+        log_trade_event(
+            {
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "event": "entry",
+                "symbol": bsym,
+                "direction": p.direction,
+                "prob_up": p.prob_up,
+                "lots": lots,
+                "entry": entry_px,
+                "sl": sl_px,
+                "tp": tp_px,
+                "plan": plan.__dict__,
+                "retcode": res.retcode,
+                "order": res.order,
+            }
+        )
+        if res.retcode == 10009:
+            owned_count += 1
+            owned_syms.add(bsym)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tf", default="M15", choices=["M1", "M5", "M15"])
-    parser.add_argument("--min-edge", type=float, default=0.05)
+    parser.add_argument("--min-edge", type=float, default=0.10)
+    parser.add_argument("--risk-pct", type=float, default=0.25)
+    parser.add_argument("--max-lots", type=float, default=0.20)
+    parser.add_argument("--max-positions", type=int, default=5)
     parser.add_argument("--poll-seconds", type=int, default=10)
     parser.add_argument("--include-exotics", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
 
@@ -276,14 +583,16 @@ def main() -> None:
             raise SystemExit("SAFETY ABORT: Hanya diizinkan untuk akun DEMO.")
         print(
             f"Connected MT5 Demo: login={acc.login} server={acc.server} "
-            f"equity={acc.equity:,.2f} {acc.currency}"
+            f"equity={acc.equity:,.2f} {acc.currency} | "
+            f"Mode={'DRY-RUN' if args.dry_run else 'AUTO-TRADE DEMO'}"
         )
 
         sym_map = discover_universe(include_exotics=args.include_exotics)
-        print(f"Discovered {len(sym_map)} symbols: {', '.join(sym_map.keys())}")
+        print(f"Discovered {len(sym_map)} symbols")
 
         ref_map: dict[str, str] = {}
-        engines: dict[str, NextCandleEngine] = {}
+        entry_engines: dict[str, NextCandleEngine] = {}
+        om_engines: dict[str, OrderManagementEngine] = {}
         for sym, bsym in sym_map.items():
             if sym == "XAUUSD":
                 other = "BTCUSD" if "BTCUSD" in sym_map else "EURUSD"
@@ -294,18 +603,49 @@ def main() -> None:
             else:
                 other = "EURUSD" if "EURUSD" in sym_map else "XAUUSD"
             ref_map[sym] = other
-            engines[sym] = load_or_train_engine(sym, bsym, other, sym_map[other], args.tf)
+            entry_engines[sym] = load_or_train_entry(sym, bsym, other, sym_map[other], args.tf)
+            om_engines[sym] = load_or_train_om(sym, bsym, other, sym_map[other], args.tf)
+
+        last_bar_traded: dict[str, pd.Timestamp] = {}
+        active_plans: dict[int, OrderPlan] = {}
 
         if args.once:
-            run_once(engines, sym_map, ref_map, args.tf, args.min_edge)
+            cycle_once(
+                entry_engines,
+                om_engines,
+                sym_map,
+                ref_map,
+                last_bar_traded,
+                active_plans,
+                args.tf,
+                args.min_edge,
+                args.risk_pct,
+                args.max_lots,
+                args.max_positions,
+                args.dry_run,
+            )
             return
 
         print(
-            f"Live Next-Candle monitor aktif ({args.tf}, {len(engines)} pairs, "
-            f"poll={args.poll_seconds}s). Ctrl+C untuk berhenti."
+            f"Dual-Model Auto-Trade aktif ({args.tf}, {len(entry_engines)} pairs, "
+            f"poll={args.poll_seconds}s, risk={args.risk_pct}%, max_lots={args.max_lots}). "
+            "Ctrl+C untuk berhenti."
         )
         while True:
-            run_once(engines, sym_map, ref_map, args.tf, args.min_edge)
+            cycle_once(
+                entry_engines,
+                om_engines,
+                sym_map,
+                ref_map,
+                last_bar_traded,
+                active_plans,
+                args.tf,
+                args.min_edge,
+                args.risk_pct,
+                args.max_lots,
+                args.max_positions,
+                args.dry_run,
+            )
             time.sleep(args.poll_seconds)
     finally:
         mt5.shutdown()
