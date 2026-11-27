@@ -322,6 +322,28 @@ def calc_safe_lots(
     return round(max(vmin, min(vmax, lots)), 2)
 
 
+def send_order_auto_fill(req: dict, filling_mode: int | None) -> mt5.MqlTradeResult:
+    """Send market order choosing valid filling mode from symbol_info.filling_mode."""
+    fm = filling_mode or 0
+    order = []
+    if fm & 1:
+        order.append(mt5.ORDER_FILLING_FOK)
+    if fm & 2:
+        order.append(mt5.ORDER_FILLING_IOC)
+    for fallback in (mt5.ORDER_FILLING_FOK, mt5.ORDER_FILLING_IOC, mt5.ORDER_FILLING_RETURN):
+        if fallback not in order:
+            order.append(fallback)
+    res = None
+    for fill_type in order:
+        r_try = dict(req)
+        r_try["type_filling"] = fill_type
+        res = mt5.order_send(r_try)
+        if res is not None and res.retcode != 10030:
+            return res
+    assert res is not None
+    return res
+
+
 def log_trade_event(event: dict) -> None:
     TRADE_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     with TRADE_LOG_PATH.open("a", encoding="utf-8") as fh:
@@ -394,7 +416,7 @@ def manage_open_positions(
                 "sl": norm_sl,
                 "tp": pos.tp,
             }
-            res = mt5.order_send(req)
+            res = send_order_auto_fill(req, getattr(info, "filling_mode", 0))
             print(
                 f"  [OM-TRAIL] {pos.symbol} ticket={pos.ticket} SL {pos.sl:.5f} -> {norm_sl:.5f} "
                 f"ret={res.retcode}"
@@ -534,7 +556,7 @@ def cycle_once(
             "type_time": mt5.ORDER_TIME_GTC,
             "type_filling": mt5.ORDER_FILLING_IOC,
         }
-        res = mt5.order_send(req)
+        res = send_order_auto_fill(req, getattr(info, "filling_mode", 0))
         last_bar_traded[p.symbol] = bar_ts
         print(
             f"  [ENTRY] {bsym} {'BUY' if is_buy else 'SELL'} {lots:.2f} @ {entry_px:.5f} | "

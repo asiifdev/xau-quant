@@ -39,6 +39,7 @@ from live_next_candle_mt5 import (
     load_or_train_om,
     normalize_price,
     patch_mt5_mac_wine,
+    send_order_auto_fill,
 )
 
 from market_behavior_lab.dashboard_db import DashboardStore
@@ -341,7 +342,7 @@ def _tick_worker() -> None:
                     lots = calc_safe_lots(
                         bsym, sl_dist, float(cfg["risk_pct"]), float(cfg["max_lots"])
                     )
-                    res = mt5.order_send(
+                    res = send_order_auto_fill(
                         {
                             "action": mt5.TRADE_ACTION_DEAL,
                             "symbol": bsym,
@@ -354,8 +355,8 @@ def _tick_worker() -> None:
                             "magic": MAGIC,
                             "comment": f"MBL_UI_{cfg['tf']}",
                             "type_time": mt5.ORDER_TIME_GTC,
-                            "type_filling": mt5.ORDER_FILLING_IOC,
-                        }
+                        },
+                        getattr(info, "filling_mode", 0),
                     )
                 STATE.last_bar_traded[sym] = bar_ts
                 STATE.store.log_event(
