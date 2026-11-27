@@ -17,6 +17,7 @@ from market_behavior_lab.adaptive_signals import (
 )
 from market_behavior_lab.config import discover_mt5_common_dir
 from market_behavior_lab.mt5_bridge import DEFAULT_SYMBOL_ALIASES, MT5McpClient
+from market_behavior_lab.port_std_signals import PortStdConfig, generate_port_std_signals
 
 MBL_COMMENT_PREFIX = "MBL_V2"
 
@@ -317,4 +318,118 @@ def emit_mt5_targets_file(
         "strategy": signal_rec["strategy"],
         "news_blocked": signal_rec["news_blocked"],
         "active_targets": [r for r in rows if r["target_lots"] > 0],
+    }
+
+
+def _compute_risk_based_lots(
+    risk_usd: float,
+    sl_dist_px: float,
+    symbol: str,
+    specs: dict[str, float],
+    prices: dict[str, float],
+    max_lot: float,
+) -> float:
+    """Size position in lots so 1 SL hit equals approximately `risk_usd`."""
+    px = prices.get(symbol, 0.0)
+    if risk_usd <= 0.0 or sl_dist_px <= 0.0 or px <= 0.0:
+        return 0.0
+    usd_per_lot = _approx_usd_notional_per_lot(symbol, px, specs["contract_size"], prices)
+    if usd_per_lot <= 0.0:
+        return 0.0
+    usd_per_px_per_lot = usd_per_lot / px
+    raw_lots = risk_usd / (sl_dist_px * usd_per_px_per_lot)
+    return _round_lot(
+        raw_lots,
+        specs["volume_step"],
+        specs["volume_min"],
+        specs["volume_max"],
+        max_lot,
+    )
+
+
+def emit_port_std_targets_file(
+    data_dir: Path = Path("data"),
+    targets_path: Path | None = None,
+    exec_cfg: DemoExecConfig | None = None,
+    port_cfg: PortStdConfig | None = None,
+    symbol_aliases: dict[str, str] | None = None,
+    strategy: str = "port_std_only",
+) -> dict[str, Any]:
+    """Compute `Port_Std_Only` / `Port_Std_v2` sleeve targets and write atomic CSV."""
+    cfg = exec_cfg or DemoExecConfig()
+    p_cfg = port_cfg or PortStdConfig()
+    signal_rec = generate_port_std_signals(
+        data_dir=data_dir,
+        cfg=p_cfg,
+        write_ledger=False,
+        strategy=strategy,
+    )
+    aliases = symbol_aliases if symbol_aliases is not None else dict(DEFAULT_SYMBOL_ALIASES)
+
+    if targets_path is None:
+        common = discover_mt5_common_dir()
+        if common is None:
+            raise FileNotFoundError("Could not discover MT5 FILE_COMMON directory.")
+        targets_path = common / "market_behavior_lab" / "mbl_port_std_targets.csv"
+
+    prices = {
+        sym: float(px)
+        for sym, px in signal_rec.get("latest_prices", {}).items()
+        if px is not None
+    }
+    risk_usd = cfg.capital_usd * p_cfg.risk_per_trade_pct
+    rows: list[dict[str, Any]] = []
+
+    for slv in signal_rec["sleeves"]:
+        sym = str(slv["symbol"])
+        broker_sym = aliases.get(sym, sym)
+        direction = int(slv["direction"])
+        atr14 = slv.get("atr14")
+        signed_lots = 0.0
+        if slv["active"] and direction != 0 and atr14 is not None and float(atr14) > 0.0:
+            specs = _load_symbol_lot_specs(data_dir, sym)
+            sl_dist = float(slv["sl_atr_mult"]) * float(atr14)
+            abs_lots = _compute_risk_based_lots(
+                risk_usd=risk_usd,
+                sl_dist_px=sl_dist,
+                symbol=sym,
+                specs=specs,
+                prices=prices,
+                max_lot=cfg.max_lot_per_symbol,
+            )
+            signed_lots = round(direction * abs_lots, 4)
+
+        bar_tag = (slv.get("bar_time") or signal_rec["bar_date"]).replace(":", "").replace("+", "_")
+        rows.append(
+            {
+                "bar_date": str(slv.get("bar_time") or signal_rec["bar_date"]),
+                "symbol": sym,
+                "broker_symbol": broker_sym,
+                "target_lots": signed_lots,
+                "tf": str(slv["tf"]),
+                "comment": f"{p_cfg.comment_prefix}_{slv['sleeve']}_{bar_tag[:16]}",
+                "sl_atr_mult": float(slv["sl_atr_mult"]),
+                "tp_atr_mult": float(slv["tp_atr_mult"]),
+                "be_trig_atr": float(slv["be_trig_atr"]),
+                "be_lock_atr": float(slv["be_lock_atr"]),
+                "trail_atr_mult": float(slv["trail_atr_mult"]),
+                "max_hold_bars": int(slv["max_hold_bars"]),
+                "sleeve": str(slv["sleeve"]),
+                "entry_type": str(slv.get("entry_type", "MARKET")),
+                "limit_offset_atr": float(slv.get("limit_offset_atr", 0.0)),
+                "limit_expiry_bars": int(slv.get("limit_expiry_bars", 0)),
+            }
+        )
+
+    targets_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = targets_path.with_suffix(".csv.tmp")
+    pd.DataFrame(rows).to_csv(tmp_path, index=False)
+    tmp_path.replace(targets_path)
+
+    return {
+        "targets_path": str(targets_path),
+        "bar_date": signal_rec["bar_date"],
+        "strategy": signal_rec["strategy"],
+        "active_targets": [r for r in rows if r["target_lots"] != 0.0],
+        "sleeves": signal_rec["sleeves"],
     }

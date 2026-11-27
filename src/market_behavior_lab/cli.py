@@ -17,12 +17,14 @@ from market_behavior_lab.config import load_config
 from market_behavior_lab.demo_executor import (
     DemoExecConfig,
     emit_mt5_targets_file,
+    emit_port_std_targets_file,
     run_demo_rebalance,
 )
 from market_behavior_lab.doctor import collect_diagnostics
 from market_behavior_lab.ingestion import ingest_all_batches
 from market_behavior_lab.mt5_bridge import sync_m1_csvs
 from market_behavior_lab.paper_monitor import build_monitoring_report
+from market_behavior_lab.port_std_signals import PortStdConfig, generate_port_std_signals
 from market_behavior_lab.signals import UNIVERSE_11, SignalEngineConfig, generate_paper_signals
 
 app = typer.Typer(help="market-behavior-lab CLI: MT5 tick ingestion & behavioral research.")
@@ -88,7 +90,7 @@ def signal(
         "d1_top2",
         "--strategy",
         "-s",
-        help="Signal strategy: 'adaptive_hybrid_v2' (alias 'adaptive_hybrid') or 'd1_top2'.",
+        help="Signal strategy: 'adaptive_hybrid_v2', 'd1_top2', 'port_std_only', or 'port_std_v2'.",
     ),
     data_dir: Path = typer.Option(
         Path("data"), "--data-dir", help="Directory containing *_M1.csv and *_spec.csv."
@@ -163,10 +165,42 @@ def signal(
             ledger_path=output,
             write_ledger=not dry_run,
         )
+    elif strategy_norm in {"port_std_only", "port_std", "port_std_v2"}:
+        ps_strategy = "port_std_v2" if strategy_norm == "port_std_v2" else "port_std_only"
+        record = generate_port_std_signals(
+            data_dir=data_dir,
+            cfg=PortStdConfig(),
+            ledger_path=output,
+            write_ledger=not dry_run,
+            strategy=ps_strategy,
+        )
+        if as_json:
+            typer.echo(json.dumps(record, indent=2))
+            return
+        ps_table = Table(title=f"mbl signal — {record['strategy']} (Paper Only)")
+        ps_table.add_column("Sleeve", style="cyan")
+        ps_table.add_column("Symbol")
+        ps_table.add_column("TF")
+        ps_table.add_column("Entry")
+        ps_table.add_column("Dir", justify="right")
+        ps_table.add_column("Active")
+        ps_table.add_column("Reason")
+        for slv in record["sleeves"]:
+            ps_table.add_row(
+                str(slv["sleeve"]),
+                str(slv["symbol"]),
+                str(slv["tf"]),
+                str(slv.get("entry_type", "MARKET")),
+                f"{int(slv['direction']):+d}",
+                str(slv["active"]),
+                str(slv["reason"]),
+            )
+        console.print(ps_table)
+        return
     else:
         raise typer.BadParameter(
             f"Unknown strategy '{strategy}'. "
-            "Expected 'adaptive_hybrid_v2' (or alias 'adaptive_hybrid') or 'd1_top2'."
+            "Expected 'adaptive_hybrid_v2', 'd1_top2', 'port_std_only', or 'port_std_v2'."
         )
 
     if as_json:
@@ -440,7 +474,13 @@ def demo_exec(
     emit_mt5_file: bool = typer.Option(
         False,
         "--emit-mt5-file",
-        help="Write target lots CSV to FILE_COMMON/market_behavior_lab/mbl_v2_targets.csv.",
+        help="Write target lots CSV to FILE_COMMON/market_behavior_lab/.",
+    ),
+    strategy: str = typer.Option(
+        "adaptive_hybrid_v2",
+        "--strategy",
+        "-s",
+        help="Strategy for --emit-mt5-file: 'adaptive_hybrid_v2', 'port_std_only', or 'port_std_v2'.",
     ),
     as_json: bool = typer.Option(False, "--json", help="Output execution summary as JSON."),
 ) -> None:
@@ -449,12 +489,22 @@ def demo_exec(
     if sync_mt5:
         sync_m1_csvs(data_dir=data_dir, symbol_aliases=aliases)
     if emit_mt5_file:
-        emitted = emit_mt5_targets_file(
-            data_dir=data_dir,
-            calendar_path=calendar,
-            exec_cfg=DemoExecConfig(capital_usd=capital_usd),
-            symbol_aliases=aliases,
-        )
+        strat_norm = strategy.strip().lower()
+        if strat_norm in {"port_std_only", "port_std", "port_std_v2"}:
+            ps_strategy = "port_std_v2" if strat_norm == "port_std_v2" else "port_std_only"
+            emitted = emit_port_std_targets_file(
+                data_dir=data_dir,
+                exec_cfg=DemoExecConfig(capital_usd=capital_usd),
+                symbol_aliases=aliases,
+                strategy=ps_strategy,
+            )
+        else:
+            emitted = emit_mt5_targets_file(
+                data_dir=data_dir,
+                calendar_path=calendar,
+                exec_cfg=DemoExecConfig(capital_usd=capital_usd),
+                symbol_aliases=aliases,
+            )
         if as_json:
             typer.echo(json.dumps(emitted, indent=2))
             return

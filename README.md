@@ -139,6 +139,20 @@ All experiments below were evaluated out-of-sample with zero lookahead bias and 
 - [docs/CONSOLIDATED_AUDIT_SUMMARY.md](docs/CONSOLIDATED_AUDIT_SUMMARY.md) — Consolidated Phase 1 audit findings (`AUD-001`..`AUD-010`)
 - [reports/lab_xau_kalman.md](reports/lab_xau_kalman.md) & [reports/lab_xau_kalman_adaptive.md](reports/lab_xau_kalman_adaptive.md) — Causal Kalman & Adaptive-R EWMA state-space experiments on `XAUUSD`
 - [reports/lab_xau_tickclock_wide.md](reports/lab_xau_tickclock_wide.md) & [reports/lab_xau_spectral_kalman.md](reports/lab_xau_spectral_kalman.md) — `6.91M` tick-clock wide-ATR & spectral power ratio experiments on `XAUUSD`
+- [reports/lab_xau_swap_decomp.md](reports/lab_xau_swap_decomp.md) & [reports/lab_xau_swap_gate.md](reports/lab_xau_swap_gate.md) — Swap-aware directional decomposition & `21:00` asymmetric overnight gate on `XAUUSD`
+- [reports/lab_crypto_mt5.md](reports/lab_crypto_mt5.md) — 5-year MT5 `#BTCUSD` & `#ETHUSD` 4-hypothesis lab (Weekend Donch20, ETH Donch48, BTC/ETH rotation)
+- [reports/lab_scalping.md](reports/lab_scalping.md) — `108`-setup `M1/M5` fast-in fast-out scalping lab (`Gross` vs `0.35x ECN` vs `1.0x Standard`)
+- [reports/lab_scalp_m5_allpairs.md](reports/lab_scalp_m5_allpairs.md) — 11-pair M5 fast-scalp lab (`124` setups: Cross-Asset Lead-Lag, Session Open Drive, Pullback, Range Expansion)
+- [reports/lab_scalp_ml_m5.md](reports/lab_scalp_ml_m5.md) — 11-pair M5 ML High-Conviction (`LogisticRegression` & `HistGradientBoosting`) fast-scalp lab
+- [reports/lab_scalp_extremes.md](reports/lab_scalp_extremes.md) — 11-pair `M1/M5` 3–4 ATR intraday shock/streak extreme fade vs follow lab (`792` rows)
+- [reports/lab_crypto_adversarial.md](reports/lab_crypto_adversarial.md) — Independent adversarial audit of 3 MT5 Crypto survivors (`C2_BTCUSD_Donch20_Weekend` CONDITIONAL PASS, `C3`/`C4` REJECT)
+- [reports/lab_scalp_ecn_limit.md](reports/lab_scalp_ecn_limit.md) — 11-pair M1/M5 ECN (`0.35x` + comm) & passive limit-pullback scalping with adaptive rolling `SpreadGate` (`256` setups)
+- [reports/lab_fast_swing_m15_h1.md](reports/lab_fast_swing_m15_h1.md) — 11-pair `M15/H1` fast-swing (`2h–8h`) with adaptive rolling `SpreadGate` (`106` setups)
+- [reports/lab_scalp_session_be.md](reports/lab_scalp_session_be.md) — Session-specific `BE_Trail` vs `Fixed` M5 scalping on `USA100, GER40, GBPJPY, USOIL.S, XAUUSD` (`80` configs)
+- [reports/lab_crypto_c2_refine.md](reports/lab_crypto_c2_refine.md) — `C2_BTCUSD_Donch20_Weekend` refinement (`C2_FriNight_Weekend` improves 5-yr/HOLDOUT/`3x_GapSL`; `M15` weekend scalp fails)
+- [reports/lab_scalp_be_limit_combo.md](reports/lab_scalp_be_limit_combo.md) — `BE_Trail` + `Market_Std` / `Market_ECN` / `Limit_Pullback` combo across `GER40, USA100, GBPJPY, USA500` (`M5/M15/H1`)
+- [reports/lab_portfolio_crypto_intraday.md](reports/lab_portfolio_crypto_intraday.md) — Multi-asset portfolio audit (`C2_FriNight_Weekend` + `GER40`/`USA100` intraday sleeves; `Port_Std_Only` positive all 5 years, HOLDOUT Sharpe `+1.92`)
+- [reports/lab_portfolio_v2.md](reports/lab_portfolio_v2.md) — Upgraded portfolio audit (`Port_Std_v2` HOLDOUT Sharpe `+2.32`, CAGR `+21.41%`, MaxDD `-4.27%`, `3x` Sharpe `+1.83`, `P(Sh>0)=1.000`; `Port_ECN_v2` HOLDOUT Sharpe `+2.82`)
 
 ---
 
