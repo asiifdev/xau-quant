@@ -481,6 +481,11 @@ def cycle_once(
         # Spread gate check
         med_spr = float(df_closed["spread"].iloc[-500:].median())
         if med_spr > 0 and float(info.spread) > 1.25 * med_spr:
+            print(
+                f"  [SKIP] {bsym} ({p.direction}) spread={info.spread} > "
+                f"1.25x med={med_spr:.1f}"
+            )
+            last_bar_traded[p.symbol] = bar_ts
             continue
 
         tick = mt5.symbol_info_tick(bsym)
