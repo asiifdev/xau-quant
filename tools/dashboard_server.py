@@ -330,12 +330,12 @@ def _tick_worker() -> None:
                 sl_px = normalize_price(
                     entry_px - sl_dist if is_buy else entry_px + sl_dist,
                     info.digits,
-                    info.tick_size,
+                    info.tick_size or info.point,
                 )
                 tp_px = normalize_price(
                     entry_px + tp_dist if is_buy else entry_px - tp_dist,
                     info.digits,
-                    info.tick_size,
+                    info.tick_size or info.point,
                 )
                 with STATE.mt5_lock:
                     lots = calc_safe_lots(

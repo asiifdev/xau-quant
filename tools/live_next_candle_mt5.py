@@ -285,8 +285,8 @@ def load_or_train_om(
     return om
 
 
-def normalize_price(price: float, digits: int, tick_size: float) -> float:
-    if tick_size > 0:
+def normalize_price(price: float, digits: int, tick_size: float | None) -> float:
+    if tick_size is not None and tick_size > 0:
         return round(round(price / tick_size) * tick_size, digits)
     return round(price, digits)
 
@@ -301,11 +301,11 @@ def calc_safe_lots(
     info = mt5.symbol_info(broker_sym)
     if acc is None or info is None:
         return 0.01
-    vmin = info.volume_min if info.volume_min > 0 else 0.01
-    vmax = min(info.volume_max if info.volume_max > 0 else max_lots, max_lots)
-    step = info.volume_step if info.volume_step > 0 else 0.01
-    tick_val = info.tick_value
-    tick_size = info.tick_size
+    vmin = info.volume_min if (info.volume_min or 0) > 0 else 0.01
+    vmax = min(info.volume_max if (info.volume_max or 0) > 0 else max_lots, max_lots)
+    step = info.volume_step if (info.volume_step or 0) > 0 else 0.01
+    tick_val = info.tick_value or 0.0
+    tick_size = info.tick_size or info.point or 0.0
     if acc.equity <= 0 or sl_dist <= 0 or tick_val <= 0 or tick_size <= 0:
         return vmin
 
