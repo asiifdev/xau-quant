@@ -480,7 +480,10 @@ def demo_exec(
         "adaptive_hybrid_v2",
         "--strategy",
         "-s",
-        help="Strategy for --emit-mt5-file: 'adaptive_hybrid_v2', 'port_std_only', or 'port_std_v2'.",
+        help=(
+            "Strategy for --emit-mt5-file: "
+            "'adaptive_hybrid_v2', 'port_std_only', or 'port_std_v2'."
+        ),
     ),
     as_json: bool = typer.Option(False, "--json", help="Output execution summary as JSON."),
 ) -> None:
