@@ -87,29 +87,46 @@ def _refresh_bars_and_models(cfg: dict[str, Any]) -> None:
     min_conf = int(cfg.get("min_confidence", round(float(cfg["min_edge"]) * 200)))
     min_edge = min_conf / 200.0
 
+    fresh_bars: dict[str, pd.DataFrame] = {}
     with STATE.mt5_lock:
         for sym, bsym in STATE.sym_map.items():
             try:
-                STATE.bars_cache[sym] = fetch_mt5_df(bsym, mt5_tf, n_bars=550)
+                fresh_bars[sym] = fetch_mt5_df(bsym, mt5_tf, n_bars=550)
             except Exception:
                 continue
+    STATE.bars_cache.update(fresh_bars)
 
     for sym, eng in STATE.entry_engines.items():
         other = STATE.ref_map[sym]
         if sym not in STATE.bars_cache or other not in STATE.bars_cache:
             continue
-        df_s = STATE.bars_cache[sym]
-        df_o = STATE.bars_cache[other]
+        df_s = STATE.bars_cache[sym].copy()
+        df_o = STATE.bars_cache[other].copy()
         if len(df_s) < 420 or len(df_o) < 420:
             continue
         bsym = STATE.sym_map[sym]
+        other_bsym = STATE.sym_map[other]
         with STATE.mt5_lock:
             info = mt5.symbol_info(bsym)
+            tick = mt5.symbol_info_tick(bsym)
+            other_tick = mt5.symbol_info_tick(other_bsym)
         if info is None:
             continue
+        # Update active candle with latest live tick so confidence & ghost candle react in real time
+        if tick is not None:
+            px = float(tick.bid)
+            df_s.iloc[-1, df_s.columns.get_loc("close")] = px
+            df_s.iloc[-1, df_s.columns.get_loc("high")] = max(float(df_s["high"].iloc[-1]), px)
+            df_s.iloc[-1, df_s.columns.get_loc("low")] = min(float(df_s["low"].iloc[-1]), px)
+        if other_tick is not None:
+            opx = float(other_tick.bid)
+            df_o.iloc[-1, df_o.columns.get_loc("close")] = opx
+            df_o.iloc[-1, df_o.columns.get_loc("high")] = max(float(df_o["high"].iloc[-1]), opx)
+            df_o.iloc[-1, df_o.columns.get_loc("low")] = min(float(df_o["low"].iloc[-1]), opx)
+
         pred = eng.predict_latest(
-            df_s.iloc[:-1],
-            df_o.iloc[:-1],
+            df_s,
+            df_o,
             symbol=sym,
             timeframe=tf_name,
             point=float(info.point),
@@ -118,21 +135,27 @@ def _refresh_bars_and_models(cfg: dict[str, Any]) -> None:
         STATE.preds_cache[sym] = pred
         if pred.direction in ("UP", "DOWN"):
             STATE.plans_cache[sym] = STATE.om_engines[sym].predict_plan(
-                df_s.iloc[:-1],
-                df_o.iloc[:-1],
+                df_s,
+                df_o,
                 symbol=sym,
                 point=float(info.point),
                 direction=pred.direction,
             )
 
 
+def _bars_worker() -> None:
+    while not STATE.stop_event.is_set():
+        cfg = STATE.store.get_config()
+        try:
+            _refresh_bars_and_models(cfg)
+        except Exception:
+            pass
+        time.sleep(2.0)
+
+
 def _tick_worker() -> None:
     while not STATE.stop_event.is_set():
         cfg = STATE.store.get_config()
-        now = time.time()
-        if now - STATE.last_bars_refresh >= 5.0:
-            _refresh_bars_and_models(cfg)
-            STATE.last_bars_refresh = now
 
         with STATE.mt5_lock:
             acc = mt5.account_info()
@@ -344,8 +367,13 @@ def _tick_worker() -> None:
                 )
                 is_buy = r["direction"] == "UP"
                 entry_px = tick.ask if is_buy else tick.bid
-                sl_dist = plan.sl_atr_mult * atr
-                tp_dist = plan.tp_atr_mult * atr
+                stops_lvl = getattr(info, "stops_level", 0) or 0
+                min_stop = max(
+                    float(stops_lvl) * float(info.point) * 1.2,
+                    2.0 * float(info.spread) * float(info.point),
+                )
+                sl_dist = max(plan.sl_atr_mult * atr, min_stop)
+                tp_dist = max(plan.tp_atr_mult * atr, min_stop * 1.5)
                 sl_px = normalize_price(
                     entry_px - sl_dist if is_buy else entry_px + sl_dist,
                     info.digits,
@@ -437,13 +465,16 @@ async def lifespan(_app: FastAPI):
         )
         STATE.om_engines[sym] = load_or_train_om(sym, bsym, other, STATE.sym_map[other], cfg["tf"])
 
-    t = threading.Thread(target=_tick_worker, daemon=True)
-    t.start()
+    t_bars = threading.Thread(target=_bars_worker, daemon=True)
+    t_tick = threading.Thread(target=_tick_worker, daemon=True)
+    t_bars.start()
+    t_tick.start()
     try:
         yield
     finally:
         STATE.stop_event.set()
-        t.join(timeout=2.0)
+        t_bars.join(timeout=2.0)
+        t_tick.join(timeout=2.0)
         mt5.shutdown()
 
 
