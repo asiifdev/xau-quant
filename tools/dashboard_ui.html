@@ -30,22 +30,24 @@
       font-size: 12px;
     }
     header {
-      height: 46px;
+      height: 44px;
       background: var(--panel);
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 0 14px;
-      gap: 12px;
+      padding: 0 12px;
+      gap: 10px;
+      white-space: nowrap;
     }
-    .brand { font-weight: 700; font-size: 14px; color: #fff; display: flex; align-items: center; gap: 8px; }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; }
-    .acc-bar { display: flex; gap: 16px; color: var(--muted); }
+    .brand { font-weight: 700; font-size: 13px; color: #fff; display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; flex-shrink: 0; }
+    .acc-bar { display: flex; gap: 12px; color: var(--muted); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .acc-bar span b { color: var(--text); }
     .btn {
       background: #1f2937; color: var(--text); border: 1px solid #374151;
-      padding: 6px 12px; border-radius: 6px; cursor: pointer; font-weight: 600;
+      padding: 5px 10px; border-radius: 6px; cursor: pointer; font-weight: 600;
+      font-size: 11px; white-space: nowrap;
     }
     .btn:hover { background: #374151; }
     .btn-primary { background: var(--blue); border-color: var(--blue); color: #fff; }
@@ -191,19 +193,20 @@
   <header>
     <div class="brand">
       <span class="dot" id="wsDot"></span>
-      MBL Dual-Model MT5 Live
+      MBL Live
       <span class="badge" id="modeBadge">...</span>
     </div>
     <div class="acc-bar">
-      <span>Account: <b id="accLogin">-</b></span>
-      <span>Balance: <b id="accBal">-</b></span>
-      <span>Equity: <b id="accEq">-</b></span>
-      <span>Float P&amp;L: <b id="accFloatPnl" class="px-cell">-</b></span>
-      <span>Closed P&amp;L: <b id="accRealPnl" class="px-cell">-</b></span>
+      <span>Acc: <b id="accLogin">-</b></span>
+      <span>Bal: <b id="accBal">-</b></span>
+      <span>Eq: <b id="accEq">-</b></span>
+      <span>Float: <b id="accFloatPnl" class="px-cell">-</b></span>
+      <span>Closed: <b id="accRealPnl" class="px-cell">-</b></span>
       <span>Open: <b id="openCnt">0/5</b></span>
     </div>
-    <div>
-      <button class="btn" onclick="openSettings()">Config (SQLite)</button>
+    <div style="display:flex;gap:6px;flex-shrink:0;">
+      <button class="btn" id="soundBtn" onclick="toggleSound()" title="Toggle Sound">🔊</button>
+      <button class="btn" onclick="openSettings()">⚙ Config</button>
     </div>
   </header>
 
@@ -327,6 +330,42 @@
     const priceFlash = {};
     const prevPositions = {};
     const posFlash = {};
+    let soundEnabled = localStorage.getItem("mbl_sound") !== "0";
+    let audioCtx = null;
+    let prevRealizedPnl = null;
+    let prevTicketSet = null;
+
+    function updateSoundBtn() {
+      const btn = document.getElementById("soundBtn");
+      if (btn) btn.textContent = soundEnabled ? "🔊" : "🔇";
+    }
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      localStorage.setItem("mbl_sound", soundEnabled ? "1" : "0");
+      updateSoundBtn();
+      if (soundEnabled) playTones([660], 0.08);
+    }
+    function playTones(freqs, dur = 0.09) {
+      if (!soundEnabled) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        let t = audioCtx.currentTime;
+        freqs.forEach(f => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(f, t);
+          gain.gain.setValueAtTime(0.08, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(t);
+          osc.stop(t + dur);
+          t += dur + 0.02;
+        });
+      } catch (_) {}
+    }
     let chart, candleSeries, ghostSeries, ema9Series, ema21Series, ema84Series, donHiSeries, donLoSeries;
     let priceLines = [];
 
@@ -478,6 +517,10 @@
           const rpEl = document.getElementById("accRealPnl");
           rpEl.textContent = (rp >= 0 ? "+" : "") + rp.toLocaleString() + " " + msg.account.currency;
           rpEl.style.color = rp >= 0 ? "var(--green)" : "var(--red)";
+          if (prevRealizedPnl !== null && rp !== prevRealizedPnl) {
+            playTones(rp > prevRealizedPnl ? [523, 659, 784] : [440, 330], 0.11);
+          }
+          prevRealizedPnl = rp;
           document.getElementById("openCnt").textContent = `${msg.positions.length}/${msg.config.max_positions}`;
           const mb = document.getElementById("modeBadge");
           mb.textContent = msg.config.auto_trade_enabled ? "AUTO-TRADE ON" : "DRY-RUN";
@@ -535,6 +578,16 @@
           }
         }
         if (msg.positions) {
+          const curSet = new Set(msg.positions.map(p => p.ticket));
+          if (prevTicketSet !== null) {
+            for (const tk of prevTicketSet) {
+              if (!curSet.has(tk)) {
+                playTones([587, 784], 0.10);
+                break;
+              }
+            }
+          }
+          prevTicketSet = curSet;
           latestPositions = msg.positions;
           renderPositions();
         }
@@ -551,8 +604,14 @@
       document.getElementById("posBody").innerHTML = rows.map(p => {
         const prev = prevPositions[p.ticket];
         if (prev) {
-          if (p.sl !== prev.sl) posFlash[p.ticket + "_sl"] = { cls: "px-sl-chg", until: nowMs + 2500 };
-          if (p.tp !== prev.tp) posFlash[p.ticket + "_tp"] = { cls: "px-tp-chg", until: nowMs + 2500 };
+          if (p.sl !== prev.sl) {
+            posFlash[p.ticket + "_sl"] = { cls: "px-sl-chg", until: nowMs + 2500 };
+            playTones([660, 880], 0.08);
+          }
+          if (p.tp !== prev.tp) {
+            posFlash[p.ticket + "_tp"] = { cls: "px-tp-chg", until: nowMs + 2500 };
+            playTones([740, 988], 0.08);
+          }
           if (p.profit < prev.profit) posFlash[p.ticket + "_pnl"] = { cls: "px-dn", until: nowMs + 700 };
           else if (p.profit > prev.profit && p.profit >= 0) posFlash[p.ticket + "_pnl"] = { cls: "px-up", until: nowMs + 700 };
         }
@@ -627,6 +686,7 @@
       closeSettings();
     }
 
+    updateSoundBtn();
     initChart();
     if (selectedSym) loadChart(selectedSym);
     connectWS();

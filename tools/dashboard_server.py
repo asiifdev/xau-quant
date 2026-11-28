@@ -32,6 +32,7 @@ from fastapi.responses import HTMLResponse
 from live_next_candle_mt5 import (
     MAGIC,
     TF_MAP,
+    TRADE_ACTION_SLTP,
     calc_safe_lots,
     discover_universe,
     fetch_mt5_df,
@@ -69,6 +70,7 @@ class LiveEngineState:
         self.plans_cache: dict[str, OrderPlan] = {}
         self.active_plans: dict[int, OrderPlan] = {}
         self.last_bar_traded: dict[str, pd.Timestamp] = {}
+        self.modify_backoff: dict[int, float] = {}
         self.last_bars_refresh: float = 0.0
         self.snapshot: dict[str, Any] = {}
         self.stop_event = threading.Event()
@@ -216,24 +218,43 @@ def _tick_worker() -> None:
                         plan,
                         float(info.point),
                     )
-                    if new_sl is not None:
+                    if new_sl is not None and time.time() >= STATE.modify_backoff.get(
+                        pos.ticket, 0.0
+                    ):
                         norm_sl = normalize_price(new_sl, info.digits, info.tick_size)
                         with STATE.mt5_lock:
                             res = mt5.order_send(
                                 {
-                                    "action": mt5.TRADE_ACTION_SLTP,
+                                    # NOTE: mt5_mac.TRADE_ACTION_SLTP (=2) is wrong; real MT5 = 6
+                                    "action": TRADE_ACTION_SLTP,
                                     "position": pos.ticket,
                                     "symbol": pos.symbol,
                                     "sl": norm_sl,
                                     "tp": pos.tp,
                                 }
                             )
-                        STATE.store.log_event(
-                            _utc_now(),
-                            "modify_sl",
-                            pos.symbol,
-                            {"ticket": pos.ticket, "new_sl": norm_sl, "ret": res.retcode},
-                        )
+                        if res.retcode == 10009:
+                            STATE.modify_backoff.pop(pos.ticket, None)
+                            STATE.store.log_event(
+                                _utc_now(),
+                                "modify_sl",
+                                pos.symbol,
+                                {"ticket": pos.ticket, "new_sl": norm_sl, "ret": res.retcode},
+                            )
+                        else:
+                            # Back off 30s per ticket and log the failure only once per backoff
+                            STATE.modify_backoff[pos.ticket] = time.time() + 30.0
+                            STATE.store.log_event(
+                                _utc_now(),
+                                "modify_fail",
+                                pos.symbol,
+                                {
+                                    "ticket": pos.ticket,
+                                    "new_sl": norm_sl,
+                                    "ret": res.retcode,
+                                    "comment": getattr(res, "comment", ""),
+                                },
+                            )
 
         # Build live Market Watch ticks + live candle update
         # Use BTCUSD tick time as live server-clock reference (24/7) to detect closed markets

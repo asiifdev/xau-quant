@@ -56,6 +56,8 @@ OM_CACHE_DIR = ROOT / "models" / "order_mgmt_live"
 TRADE_LOG_PATH = DATA_DIR / "mt5_mac_autotrade.jsonl"
 
 MAGIC = 99005
+# mt5_mac.TRADE_ACTION_SLTP is 2 (wrong). Real MetaTrader5 value is 6 -> retcode 10013 otherwise.
+TRADE_ACTION_SLTP = 6
 G8_CURRENCIES = {"EUR", "GBP", "USD", "JPY", "CHF", "CAD", "AUD", "NZD"}
 
 TF_MAP = {
@@ -415,7 +417,7 @@ def manage_open_positions(
         if new_sl is not None:
             norm_sl = normalize_price(new_sl, info.digits, info.tick_size)
             req = {
-                "action": mt5.TRADE_ACTION_SLTP,
+                "action": TRADE_ACTION_SLTP,
                 "position": pos.ticket,
                 "symbol": pos.symbol,
                 "sl": norm_sl,
@@ -508,10 +510,7 @@ def cycle_once(
         # Spread gate check
         med_spr = float(df_closed["spread"].iloc[-500:].median())
         if med_spr > 0 and float(info.spread) > 1.25 * med_spr:
-            print(
-                f"  [SKIP] {bsym} ({p.direction}) spread={info.spread} > "
-                f"1.25x med={med_spr:.1f}"
-            )
+            print(f"  [SKIP] {bsym} ({p.direction}) spread={info.spread} > 1.25x med={med_spr:.1f}")
             last_bar_traded[p.symbol] = bar_ts
             continue
 
